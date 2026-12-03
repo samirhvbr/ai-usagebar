@@ -15,6 +15,8 @@
 
 ### Fixed
 
+- The tray key-check regression waits for the first mock fetch to start
+  before reading its temporary config, avoiding Windows timing failures.
 - Saving or enabling a provider on macOS no longer runs an unsupported
   Waybar refresh signal. Best-effort child output stays out of the TUI.
 - **OpenRouter keeps cached balances and usage tied to the resolved API key.**

@@ -1,7 +1,7 @@
 # Version — samirhvbr fork of ai-usagebar
 
-**Current version:** `0.8.0`
-**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `a8c4cf9` (`v1.57.0`) — 79 commits of ours past it
+**Current version:** `0.8.1`
+**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `a8c4cf9` (`v1.57.0`) — 80 commits of ours past it
 
 The **first semver in this file is ours**, and that is not cosmetic: everything
 that reads a version here takes the first one it finds. Pointing that at the
@@ -29,6 +29,15 @@ Where this fork's CI runs: [`docs/ci.md`](docs/ci.md).
 
 Newest first. Each `##` heading is literally the commit subject. The upstream's
 own changelog, where it has one, is left alone: it is their record, not ours.
+
+## 0.8.1 - synchronize the tray key check regression test
+
+The Windows job on [CI run 47187998501](https://github.com/samirhvbr/ai-usagebar/actions/runs/47187998501/job/144545282456)
+failed while a tray test polled the temporary config during the first
+worker's atomic write. The test now waits for the worker to enter its
+mock fetch, then checks the saved key and submits the second request
+while that fetch is held. This removes the concurrent file polling and
+keeps the existing assertions about refusal and key preservation.
 
 ## 0.8.0 - add native macOS API key entry
 
