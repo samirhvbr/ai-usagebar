@@ -15,17 +15,12 @@
 
 ### Fixed
 
+- The tray build script uses the active checkout when Cargo reuses it
+  across Git worktrees with a shared target directory.
 - The tray key-check regression waits for the first mock fetch to start
   before reading its temporary config, avoiding Windows timing failures.
-- Saving or enabling a provider on macOS no longer runs an unsupported
-  Waybar refresh signal. Best-effort child output stays out of the TUI.
-- **OpenRouter keeps cached balances and usage tied to the resolved API key.**
-  Replacing a default or named key no longer displays the previous key's
-  reading or inherits its known rate-limit backoff. Same-key failures retain
-  the last good reading, marked stale.
-
-- The macOS Swift test runners isolate their Foundation home and runtime
-  environment, so local account preferences no longer change test fixtures.
+- **Fork: widget test isolation.** The model and publisher tests run in a
+  temporary Foundation home with a minimal environment.
 
 - **Fork macOS widget bootstrap.** Manual extension builds now enter through
   `_NSExtensionMain`, matching Xcode's app-extension product. The extension
@@ -36,6 +31,44 @@
   reachable from the checked commit. Unmerged upstream tags no longer force
   unrelated package-version bumps in this fork; imported released sections
   and version rollback remain protected.
+
+## [1.57.1] — 2026-12-03
+
+### Changed
+
+- Update Clap to 4.6.10, rmcp to 3.12.1, and Wry to 0.57.4. Update the
+  pinned release action used to install `cross` (#715–#718).
+
+### Fixed
+
+- The macOS Swift test runner isolates the harness's home and runtime
+  environment, so local account preferences no longer make its tests fail.
+
+- Saving or enabling a provider in the macOS TUI no longer runs an unsupported
+  Waybar refresh signal. Best-effort Waybar refresh failures stay silent
+  instead of overwriting the terminal UI.
+
+- **Antigravity: untouched buckets with epoch-0 reset times no longer break
+  caching or stale fallback.** When a bucket is at 100% remaining, `agy` emits
+  `"1970-01-01T00:00:00Z"` (and `reset_in_seconds: 0` in the status line), which
+  made `expired_window` reject every cached `usage.json` as already rolled over
+  and turn transient `agy` failures into `oauth_fallback is disabled` errors for
+  the full cooldown. Non-positive reset timestamps now parse as unreported,
+  including in existing cached readings (#712).
+
+- The TUI keeps readings visible during refresh, but shows the provider error
+  when the provider no longer considers those readings usable (#720).
+
+- **OpenRouter keeps cached balances and usage tied to the resolved API key.**
+  Replacing the default key or a named account's key no longer displays the
+  previous key's reading or inherits its known rate-limit backoff. Failures
+  with the same key still retain its last good reading, marked stale.
+  Changing or removing the optional management key stops showing its
+  previously cached recent models (#721).
+
+- GNOME menus and the desktop widget label cached provider results. Menus say
+  when they last checked for usage rather than implying the data was refreshed
+  (#719).
 
 ## [1.57.0] — 2026-12-02
 
@@ -6019,7 +6052,8 @@ vendors. Highlights:
 - Live API smoke test suite (`make smoke`) that exercises the real
   undocumented endpoints to detect schema drift before users do.
 
-[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.0...HEAD
+[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.1...HEAD
+[1.57.1]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.0...v1.57.1
 [1.57.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.56.0...v1.57.0
 [1.56.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.55.2...v1.56.0
 [1.55.2]: https://github.com/akitaonrails/ai-usagebar/compare/v1.55.1...v1.55.2

@@ -12,7 +12,10 @@ fn main() {
         return;
     }
 
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // A cached build script may have been compiled in a different checkout.
+    let manifest = PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo"),
+    );
     let popover = manifest.join("windows").join("popover");
     println!("cargo:rerun-if-changed={}", popover.join("src").display());
     println!(

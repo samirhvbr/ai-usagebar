@@ -1,7 +1,7 @@
 # Version — samirhvbr fork of ai-usagebar
 
-**Current version:** `0.8.1`
-**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `a8c4cf9` (`v1.57.0`) — 80 commits of ours past it
+**Current version:** `0.8.2`
+**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `f8068062` (`v1.57.1`) — 81 commits of ours past it
 
 The **first semver in this file is ours**, and that is not cosmetic: everything
 that reads a version here takes the first one it finds. Pointing that at the
@@ -29,6 +29,27 @@ Where this fork's CI runs: [`docs/ci.md`](docs/ci.md).
 
 Newest first. Each `##` heading is literally the commit subject. The upstream's
 own changelog, where it has one, is left alone: it is their record, not ours.
+
+## 0.8.2 - adopt upstream v1.57.1 provider and desktop fixes
+
+Integrates upstream `f80680625e0d6748e3b6099dadf7e7d2c33f4fcc` into
+fork main `c41b4056f5636a5b8fdaedd783fb155f8cd2ce9c`.
+The upstream OpenRouter implementation now replaces the fork's earlier
+port and scopes recent activity to the optional management key. Imports
+the Antigravity reset normalization, completed TUI refresh policy, GNOME
+cached status, macOS test isolation, and Waybar refresh fix.
+
+Preserves the fork's ShvIA integration, GNOME aggregate controls, native
+key entry and signed widget host. The Windows test synchronization fix
+from `0.8.1` remains in the test suite.
+
+The tray build script now resolves the active manifest directory at runtime
+so a reused build script can stage assets from the current worktree.
+
+Local verification passed with 3,268 Rust tests (26 ignored), the desktop
+and packaging contracts, strict all-target Clippy, rustfmt, dependency and
+changelog checks, 551 native menu assertions, and the widget model,
+publisher, packaging, and extension bootstrap tests.
 
 ## 0.8.1 - synchronize the tray key check regression test
 
