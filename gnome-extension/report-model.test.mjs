@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {commandFailure, elapsedPercent, errorLine, finitePercent, formatDuration, formatReset, metricDetail,
-    parseReport, projectEntry, summarize, brandSlug} from './report-model.js';
+    parseReport, projectEntry, summarize, brandSlug, trendUnsupported} from './report-model.js';
+import {compactRows} from './metric-context.js';
 
 const now = Date.parse('2026-09-24T18:00:00Z');
 const labels = rows => rows.map(row => `${row.type}:${row.label}`);
@@ -87,6 +88,35 @@ const claude = projectEntry({
 assert.equal(claude.title, 'Claude');
 assert.equal(claude.plan, 'Claude Pro');
 assert.deepEqual(labels(claude.rows), ['metric:Session (5h)', 'metric:Weekly (7d)']);
+
+{
+    const paced = projectEntry({
+        id: 'paced',
+        sections: [{type: 'metric', label: 'Weekly (7d)', percent: 27, value: '27%',
+            headline: 'percent', severity: 'low', detail: 'Resets in 3d',
+            reset_at: '2026-09-28T18:00:00Z', window_secs: 604800,
+            elapsed_percent: 34, projected_percent: 79,
+            spark_points: [12, 13, 14]}],
+    }, now);
+    assert.equal(paced.rows[0].projected, 79);
+    assert.deepEqual(paced.rows[0].sparkPoints, [12, 13, 14]);
+    const missing = projectEntry({
+        id: 'paced',
+        sections: [{type: 'metric', label: 'Weekly (7d)', percent: 27, value: '27%',
+            headline: 'percent', severity: 'low', detail: 'Resets in 3d'}],
+    }, now);
+    assert.equal(missing.rows[0].projected, null);
+    assert.deepEqual(missing.rows[0].sparkPoints, []);
+    const malformed = projectEntry({
+        id: 'paced',
+        sections: [{type: 'metric', label: 'Quota', percent: 27,
+            projected_percent: '70', spark_points: [101, 1.5, -1, '2', ...Array(12).fill(4)]}],
+    }, now);
+    assert.equal(malformed.rows[0].projected, null);
+    assert.deepEqual(malformed.rows[0].sparkPoints, Array(12).fill(4));
+    assert.equal(trendUnsupported("error: unexpected argument '--trend' found\r\n"), true);
+    assert.equal(trendUnsupported("error: unknown option unrelated to --trend"), false);
+}
 assert.equal(claude.rows[0].valueText, '84%');
 assert.equal(claude.rows[0].severity, 'high');
 assert.equal(claude.rows[0].reset, '1h 7m');
@@ -114,6 +144,8 @@ const antigravity = projectEntry({
 }, now);
 assert.deepEqual(labels(antigravity.rows),
     ['text:Session', 'metric:Gemini', 'metric:Claude & GPT OSS', 'text:Weekly', 'metric:Gemini']);
+assert.deepEqual(compactRows(antigravity.rows).map(row => row.label),
+    ['Session · Gemini', 'Session · Claude & GPT OSS', 'Weekly · Gemini']);
 assert.equal(antigravity.rows[1].detail, '');
 assert.equal(antigravity.rows[1].elapsed, null);
 
@@ -186,6 +218,10 @@ const grouped = projectEntry({
 }, now);
 assert.deepEqual(labels(grouped.rows), ['metric:Overall', 'group:Breakdown', 'metric:Chat',
     'metric:Imagine', 'text:Plan', 'group:Breakdown', 'metric:Voice']);
+assert.deepEqual(compactRows(grouped.rows).map(row => row.label),
+    ['Overall', 'Breakdown · Chat', 'Breakdown · Imagine', 'Breakdown · Voice']);
+const balanceOnly = [{type: 'text', label: 'Balance', value: '10'}];
+assert.deepEqual(compactRows(balanceOnly), balanceOnly);
 
 // A section kind a newer binary adds degrades to a readable line.
 assert.deepEqual(projectEntry({id: 'x', sections: [{type: 'gauge', label: 'Future', value: '7'}]}, now).rows,

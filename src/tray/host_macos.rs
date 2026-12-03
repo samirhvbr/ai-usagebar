@@ -36,7 +36,7 @@ use tao::platform::macos::{
     ActivationPolicy, EventLoopExtMacOS, WindowBuilderExtMacOS, WindowExtMacOS,
 };
 use tao::window::{Window, WindowBuilder};
-use tray_icon::menu::{ContextMenu, Menu, MenuEvent, MenuItem};
+use tray_icon::menu::{ContextMenu, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use wry::http::{Request, Response, StatusCode, header::CONTENT_TYPE};
 use wry::{NewWindowResponse, WebView, WebViewBuilder, WebViewBuilderExtDarwin};
@@ -80,7 +80,7 @@ enum UserEvent {
     Ipc(String),
     Report(Value),
     FocusPopover,
-    /// A mouse press in another app while the popover is open.
+    /// A mouse press while the popover is open, in another app or on our own status item.
     ClickOutside,
     Hotkey,
     Facts,
@@ -107,6 +107,8 @@ enum WorkerCmd {
 enum Theme {
     Light,
     Dark,
+    /// No pin: the window, and so WKWebView's prefers-color-scheme, follows the OS.
+    System,
 }
 
 /// Cache key for the native provider-logo image; only visible strip inputs matter.
@@ -133,6 +135,18 @@ impl Theme {
             _ => None,
         }
     }
+
+    /// The appearance a resize command asks for. System never pins the scheme
+    /// the page resolved: WKWebView reads prefers-color-scheme from this
+    /// window, so a pin left by Light or Dark would answer for the OS forever (#709).
+    fn from_resize(value: &Value) -> Option<Self> {
+        let theme = Self::parse(value.get("theme")?.as_str()?)?;
+        if value.get("system").and_then(Value::as_bool) == Some(true) {
+            Some(Self::System)
+        } else {
+            Some(theme)
+        }
+    }
 }
 
 /// Items of the emergency menu (#249), kept alive so their ids can be matched
@@ -146,8 +160,12 @@ struct TrayState {
     window: Window,
     webview: Option<WebView>,
     tray: TrayIcon,
+    /// AppKit main menu holding the standard Edit shortcuts (`Cmd+V/C/X/A/Z`).
+    /// Kept alive for the event loop's lifetime because dropping a `muda::Menu`
+    /// clears `NSApplication.mainMenu`.
+    _app_menu: Menu,
     /// Emergency status-item menu, attached only when `webview` is `None`
-    /// (#249): an accessory app has no app menu, so this is the only quit
+    /// (#249): an accessory app shows no app menu, so this is the only quit
     /// affordance when the popover cannot be built.
     fallback_menu: Option<FallbackMenu>,
     /// Labels for the right-click Options menu; the popover refreshes them by
@@ -163,13 +181,17 @@ struct TrayState {
     popover_open: bool,
     /// The global mouse-down monitor, installed while the popover is open.
     outside_clicks: Option<Retained<AnyObject>>,
+    /// The last hide caused by a mouse press, and when, in Cocoa points: the status item's
+    /// mouse-up that follows a press on it then closes the popover instead of reopening it.
+    last_press_hide: Option<(Instant, super::blur::PressHide)>,
     /// Cocoa (points, y-up) location of the last click / shortcut, used to
     /// keep the popover on that screen instead of tao's primary-display space.
     last_anchor: Option<(f64, f64)>,
     /// Last CSS/logical height from the `resize` IPC; not derived from
     /// `inner_size / scale_factor`, which is wrong after a scale-factor change.
     popover_height: f64,
-    theme: Theme,
+    /// `[tray] width`; `None` is each style's own width.
+    popover_width: Option<u16>,
     /// Last style the page reported; the AppKit material view shows only for `Native`.
     style: PopoverStyle,
     /// The AppKit material behind WKWebView, hidden while the style is Classic.
@@ -209,6 +231,7 @@ pub fn run() -> i32 {
 fn run_loop() -> Result<(), String> {
     let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     event_loop.set_activation_policy(ActivationPolicy::Accessory);
+    let app_menu = install_edit_menu();
     let proxy = event_loop.create_proxy();
 
     {
@@ -264,10 +287,9 @@ fn run_loop() -> Result<(), String> {
     let menu_bar_look = MenuBarLook::from_style(config.tray.menu_bar_style.as_deref());
     let tray = build_tray()?;
 
-    let theme = Theme::Light;
     let webview = build_webview(&window, proxy.clone()).ok();
     // #249: when the WKWebView could not be built there is no popover, and an
-    // accessory app has no app menu — attach the emergency menu so the status
+    // accessory app shows no app menu — attach the emergency menu so the status
     // item still offers Refresh and a clean Quit. Normal operation never
     // attaches one (see `build_tray`).
     let fallback_menu = if menu_bar::fallback_menu_attached(webview.is_some()) {
@@ -282,6 +304,7 @@ fn run_loop() -> Result<(), String> {
         window,
         webview,
         tray,
+        _app_menu: app_menu,
         fallback_menu,
         menu_labels: OptionsLabels::default(),
         pending_menu_action: None,
@@ -291,9 +314,10 @@ fn run_loop() -> Result<(), String> {
         js_ready: false,
         popover_open: false,
         outside_clicks: None,
+        last_press_hide: None,
         last_anchor: None,
         popover_height: WINDOW_HEIGHT,
-        theme,
+        popover_width: config.tray.width,
         style: PopoverStyle::Classic,
         native_background,
         facts,
@@ -335,8 +359,10 @@ fn run_loop() -> Result<(), String> {
                 }
             }
             Event::UserEvent(UserEvent::ClickOutside) => {
+                // The global monitor also fires for a press on our own status item, ahead of
+                // the item's own mouse events, so a second icon click usually closes it here.
                 if state.popover_open {
-                    hide_popover(&mut state);
+                    hide_popover_for_press(&mut state);
                 }
             }
             Event::WindowEvent {
@@ -346,7 +372,8 @@ fn run_loop() -> Result<(), String> {
                 if state.popover_open
                     && super::blur::macos_verdict(mouse_button_down()) == super::blur::Verdict::Hide
                 {
-                    hide_popover(&mut state);
+                    // A Hide verdict means a button is down.
+                    hide_popover_for_press(&mut state);
                 }
             }
             Event::WindowEvent {
@@ -437,6 +464,11 @@ fn host_facts(config: &Config) -> HostFacts {
     let mut facts = HostFacts::new(env!("CARGO_PKG_VERSION"), startup::is_enabled());
     facts.updates = config.tray.updates().as_str().into();
     facts.refresh_secs = config.tray.refresh_minutes() * 60;
+    facts.popover_width = config.tray.width;
+    facts.popover_width_defaults = [
+        WINDOW_WIDTH as u16,
+        super::style::NATIVE_WINDOW_WIDTH as u16,
+    ];
     facts.accounts = account_facts(config);
     facts
 }
@@ -611,7 +643,6 @@ fn apply_facts(state: &mut TrayState) {
 fn apply_strip_icon(state: &mut TrayState) {
     let content = content_from_payload(&state.payload, &state.stars, &state.strip_order);
     let tooltip_text = tooltip(&content, state.usage_reading);
-    let _ = state.tray.set_tooltip(Some(tooltip_text.as_str()));
     state.tray.set_title(Some(""));
     let segments = menu_bar::logo_segments(
         &content,
@@ -654,6 +685,8 @@ fn apply_strip_icon(state: &mut TrayState) {
             }
         }
     }
+    // Synchronize tray-icon's mouse-event view after native image changes.
+    let _ = state.tray.set_tooltip(Some(tooltip_text.as_str()));
 }
 
 fn bars_icon(fractions: &[f64]) -> Result<Icon, tray_icon::BadIcon> {
@@ -794,6 +827,25 @@ fn set_refresh(state: &mut TrayState, minutes: u64) {
     let _ = state.worker.send(WorkerCmd::Refresh);
 }
 
+/// `set-popover-width {width}`: persist `[tray] width` (`null` removes it) and resize at once.
+/// A value outside the active style's limits, or a config file that cannot be written, changes
+/// nothing, and the reason is shown under the control the way a refused shortcut is.
+fn set_popover_width(state: &mut TrayState, requested: &Value) {
+    let original = state.style.window_width(WINDOW_WIDTH);
+    match super::style::save_width(config_path().as_deref(), requested, original) {
+        Ok(width) => {
+            state.popover_width = width;
+            with_facts(&state.facts, |f| {
+                f.popover_width = width;
+                f.popover_width_error.clear();
+            });
+            resize_popover(state);
+        }
+        Err(reason) => with_facts(&state.facts, |f| f.popover_width_error = reason),
+    }
+    apply_facts(state);
+}
+
 fn push_to_webview(state: &TrayState) {
     let Some(webview) = state.webview.as_ref() else {
         return;
@@ -857,14 +909,23 @@ fn handle_tray(state: &mut TrayState, event: TrayIconEvent) {
     {
         match button {
             MouseButton::Left => {
+                let press = state.last_press_hide.take();
+                let elapsed_ms = press.map_or(u128::MAX, |(at, _)| at.elapsed().as_millis());
                 if state.popover_open {
                     hide_popover(state);
+                } else if status_item_area(&state.tray).is_some_and(|icon| {
+                    super::blur::is_toggle_close(press.map(|(_, p)| p), elapsed_ms, icon)
+                }) {
+                    // The press on the icon already closed the popover (the outside-click
+                    // monitor or the focus loss); this mouse-up is the rest of that click, so it
+                    // stays closed.
                 } else {
                     state.last_anchor = Some(cocoa_mouse());
                     show_popover(state);
                 }
             }
             MouseButton::Right => {
+                state.last_press_hide = None;
                 // Close first so the menu does not land on the open panel; the
                 // anchor also feeds `show_popover` if a screen item reopens it.
                 if state.popover_open {
@@ -927,6 +988,40 @@ fn attach_fallback_menu(tray: &TrayIcon) -> FallbackMenu {
     tray.set_show_menu_on_left_click(true);
     tray.set_show_menu_on_right_click(true);
     FallbackMenu { refresh, quit }
+}
+
+/// Install a minimal `NSApplication.mainMenu` with the standard macOS Edit
+/// submenu so `WKWebView` text inputs respond to `Cmd+V`, `Cmd+C`, `Cmd+X`,
+/// `Cmd+A`, `Cmd+Z`, and `Cmd+Shift+Z`.
+///
+/// An `ActivationPolicy::Accessory` app displays no top menu bar, and `tao`
+/// leaves `mainMenu` unset, so `wry`'s `WryWebViewParent::keyDown:` otherwise
+/// finds no menu to forward key equivalents through. The returned `Menu` must
+/// stay alive for the event loop's lifetime — dropping it clears `mainMenu`.
+fn install_edit_menu() -> Menu {
+    let menu = Menu::new();
+    // AppKit treats the first top-level item of `mainMenu` as the application
+    // menu; the Edit submenu sits behind it.
+    let app_submenu = Submenu::new("AI Usage", true);
+    let edit_submenu = Submenu::new("Edit", true);
+    for item in menu_bar::edit_menu_items() {
+        let predefined = match item {
+            menu_bar::EditMenuItem::Undo => PredefinedMenuItem::undo(None),
+            menu_bar::EditMenuItem::Redo => PredefinedMenuItem::redo(None),
+            menu_bar::EditMenuItem::Separator => PredefinedMenuItem::separator(),
+            menu_bar::EditMenuItem::Cut => PredefinedMenuItem::cut(None),
+            menu_bar::EditMenuItem::Copy => PredefinedMenuItem::copy(None),
+            menu_bar::EditMenuItem::Paste => PredefinedMenuItem::paste(None),
+            menu_bar::EditMenuItem::PasteAndMatchStyle => {
+                PredefinedMenuItem::paste_and_match_style(None)
+            }
+            menu_bar::EditMenuItem::SelectAll => PredefinedMenuItem::select_all(None),
+        };
+        let _ = edit_submenu.append(&predefined);
+    }
+    let _ = menu.append_items(&[&app_submenu, &edit_submenu]);
+    menu.init_for_nsapp();
+    menu
 }
 
 fn persist_menu_bar_value(key: &str, value: toml_edit::Value) {
@@ -1155,6 +1250,11 @@ fn handle_ipc(state: &mut TrayState, body: &str, control_flow: &mut ControlFlow)
             let text = value.get("value").and_then(Value::as_str).unwrap_or("");
             set_shortcut(state, text);
         }
+        "set-popover-width" => {
+            if let Some(requested) = value.get("width") {
+                set_popover_width(state, requested);
+            }
+        }
         "set-refresh" => {
             if let Some(minutes) = value.get("minutes").and_then(Value::as_u64) {
                 set_refresh(state, minutes);
@@ -1254,12 +1354,10 @@ fn handle_ipc(state: &mut TrayState, body: &str, control_flow: &mut ControlFlow)
     }
 }
 
+/// `{"cmd":"resize","height":<logical px>,"theme":"light"|"dark","system":bool,"style":…}`.
+/// `system: true` unpins the window appearance; see [`Theme::from_resize`].
 fn handle_resize(state: &mut TrayState, value: &Value) {
-    if let Some(theme) = value
-        .get("theme")
-        .and_then(Value::as_str)
-        .and_then(Theme::parse)
-    {
+    if let Some(theme) = Theme::from_resize(value) {
         apply_theme(state, theme);
     }
     let mut resize = false;
@@ -1284,32 +1382,48 @@ fn handle_resize(state: &mut TrayState, value: &Value) {
         resize = true;
     }
     if resize {
-        state.window.set_inner_size(LogicalSize::new(
-            state.style.window_width(WINDOW_WIDTH),
-            state.popover_height,
-        ));
-        if state.popover_open {
-            position_popover(state);
-        }
+        resize_popover(state);
     }
 }
 
-fn apply_theme(state: &mut TrayState, theme: Theme) {
-    state.theme = theme;
+/// Size the window for the current style, `[tray] width` and last reported height, and keep
+/// an open popover anchored to the status item.
+fn resize_popover(state: &TrayState) {
+    let width = state.style.configured_width(
+        WINDOW_WIDTH,
+        state.popover_width,
+        anchor_visible_width(state.last_anchor),
+    );
+    state
+        .window
+        .set_inner_size(LogicalSize::new(width, state.popover_height));
+    if state.popover_open {
+        position_popover(state);
+    }
+}
+
+fn apply_theme(state: &TrayState, theme: Theme) {
     let ptr = state.window.ns_window() as *mut NSWindow;
     if let Some(window) = unsafe { ptr.as_ref() } {
         // SAFETY: AppKit exports these immutable appearance names for the
         // lifetime of the process.
         let name = unsafe {
             match theme {
-                Theme::Light => NSAppearanceNameAqua,
-                Theme::Dark => NSAppearanceNameDarkAqua,
+                Theme::Light => Some(NSAppearanceNameAqua),
+                Theme::Dark => Some(NSAppearanceNameDarkAqua),
+                Theme::System => None,
             }
         };
-        if let Some(appearance) = NSAppearance::appearanceNamed(name) {
-            window.setAppearance(Some(&appearance));
-        }
+        // `None` clears the pin, so the window inherits the OS appearance.
+        let appearance = name.and_then(NSAppearance::appearanceNamed);
+        window.setAppearance(appearance.as_deref());
     }
+}
+
+/// Visible width of the screen under the status item; `None` when no screen contains it.
+fn anchor_visible_width(anchor: Option<(f64, f64)>) -> Option<f64> {
+    let (x, y) = anchor.unwrap_or((0.0, 0.0));
+    screen_visible_containing(x, y).map(|visible| visible.w)
 }
 
 fn anchor_visible_height(anchor: Option<(f64, f64)>) -> f64 {
@@ -1386,8 +1500,12 @@ fn open_popover_action(state: &mut TrayState, action: OptionsAction) {
 }
 
 fn show_popover(state: &mut TrayState) {
+    state.last_press_hide = None;
     if state.last_anchor.is_none() {
         state.last_anchor = Some(cocoa_mouse());
+    }
+    if state.popover_width.is_some() {
+        resize_popover(state);
     }
     position_popover(state);
     state.window.set_visible(true);
@@ -1422,11 +1540,20 @@ fn hide_popover(state: &mut TrayState) {
     }
 }
 
+/// Hides the popover for a mouse press and remembers where the press landed, so the status
+/// item's mouse-up that belongs to it closes the popover instead of reopening it.
+fn hide_popover_for_press(state: &mut TrayState) {
+    hide_popover(state);
+    let (x, y) = cocoa_mouse();
+    state.last_press_hide = Some((Instant::now(), super::blur::cocoa_press(x, y)));
+}
+
 /// Close on a click in another app. A focus loss alone does not say whether the user clicked
 /// elsewhere or an app brought itself forward, and once the popover has lost focus macOS sends
 /// no second loss for the click that should close it. A global monitor only receives events
-/// meant for other processes, so a click on the popover, the status item or one of our menus
-/// never arrives here.
+/// meant for other processes, so a click on the popover or one of our menus never arrives
+/// here. A press on our own status item does arrive, before the item's mouse-down reaches
+/// tray-icon, which is why the hide records the press for `handle_tray`'s toggle check.
 fn watch_outside_clicks(state: &mut TrayState) {
     if state.outside_clicks.is_some() {
         return;
@@ -1482,7 +1609,9 @@ fn position_popover(state: &TrayState) {
         visible,
         below_y,
         icon_x,
-        popover_w: state.style.window_width(WINDOW_WIDTH),
+        popover_w: state
+            .style
+            .configured_width(WINDOW_WIDTH, state.popover_width, Some(visible.w)),
         popover_h: height,
     });
     apply_cocoa_frame(&state.window, frame);
@@ -1585,6 +1714,22 @@ fn protocol_response(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> 
 fn cocoa_mouse() -> (f64, f64) {
     let point = NSEvent::mouseLocation();
     (point.x, point.y)
+}
+
+/// The status item's window frame in Cocoa points (y-up, global), the space `cocoa_mouse`
+/// reports, so a recorded press can be tested against it. tray-icon builds its click rect from
+/// the same window frame, flipped and scaled; staying in Cocoa points skips that conversion.
+/// `None` when AppKit has no button or window for the item, which leaves the click reopening.
+fn status_item_area(tray: &TrayIcon) -> Option<super::placement::Area> {
+    let mtm = MainThreadMarker::new()?;
+    let item = tray.ns_status_item()?;
+    let frame = item.button(mtm)?.window()?.frame();
+    Some(super::blur::cocoa_area(
+        frame.origin.x,
+        frame.origin.y,
+        frame.size.width,
+        frame.size.height,
+    ))
 }
 
 fn ns_rect_to_cocoa(rect: NSRect) -> CocoaRect {
@@ -2171,5 +2316,34 @@ mod account_switch_tests {
         assert!(!account_switch_allowed(&accounts, "anthropic", "two"));
         accounts[0].switching = true;
         assert!(!account_switch_allowed(&accounts, DESKTOP_VENDOR, "two"));
+    }
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+
+    #[test]
+    fn an_explicit_theme_pins_the_window_appearance() {
+        let light = json!({"cmd": "resize", "theme": "light", "system": false});
+        let dark = json!({"cmd": "resize", "theme": "dark"});
+        assert!(Theme::from_resize(&light) == Some(Theme::Light));
+        assert!(Theme::from_resize(&dark) == Some(Theme::Dark));
+    }
+
+    #[test]
+    fn the_system_theme_unpins_whatever_the_page_resolved() {
+        // ASSERT: the resolved scheme is ignored. WKWebView reads it from the
+        // pinned window, so a pin left from Light resolves System to light.
+        for resolved in ["light", "dark"] {
+            let value = json!({"cmd": "resize", "theme": resolved, "system": true});
+            assert!(Theme::from_resize(&value) == Some(Theme::System));
+        }
+    }
+
+    #[test]
+    fn a_resize_without_a_theme_leaves_the_appearance_alone() {
+        assert!(Theme::from_resize(&json!({"cmd": "resize", "height": 400})).is_none());
+        assert!(Theme::from_resize(&json!({"theme": "sepia", "system": false})).is_none());
     }
 }

@@ -34,18 +34,25 @@ pub mod devin;
 pub mod display;
 pub mod droid;
 pub mod error;
+pub mod explabs;
+pub mod fireworks;
 pub mod format;
 pub mod grok;
 pub mod grokbot;
 /// Source-scanning helpers for structural guard tests. Test-only.
 #[cfg(test)]
 pub(crate) mod guard;
+mod history;
+pub mod incident;
 pub mod jwt;
+pub mod keychain;
 pub mod kilo;
 pub mod kimi;
 pub mod kiro;
 pub mod lyceum;
+pub mod martllm;
 pub mod mcp;
+pub(crate) mod mcp_csv;
 pub mod minimax;
 pub mod mistral;
 pub mod modelstudio;
@@ -69,6 +76,8 @@ pub mod serde_helpers;
 pub mod shvia;
 pub mod supergrok;
 pub mod synthetic;
+#[cfg(all(test, unix))]
+pub(crate) mod test_support;
 pub mod theme;
 pub mod tooltip;
 pub mod tray;

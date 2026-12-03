@@ -33,6 +33,7 @@
 /** @typedef {{ provider: NonNullable<unknown> }} Api_Key_CheckingInputs */
 /** @typedef {{}} Api_Key_Checking_ShortInputs */
 /** @typedef {{ provider: NonNullable<unknown> }} Api_Key_Dialog_TitleInputs */
+/** @typedef {{}} Api_Key_Keychain_HintInputs */
 /** @typedef {{ provider: NonNullable<unknown> }} Api_Key_No_AnswerInputs */
 /** @typedef {{ provider: NonNullable<unknown> }} Api_Key_RejectedInputs */
 /** @typedef {{}} Api_Key_SaveInputs */
@@ -89,6 +90,7 @@
 /** @typedef {{}} Date_UnavailableInputs */
 /** @typedef {{ day: NonNullable<unknown>, time: NonNullable<unknown> }} Day_AtInputs */
 /** @typedef {{ days: NonNullable<unknown> }} Days_AgoInputs */
+/** @typedef {{}} Decrease_Popover_WidthInputs */
 /** @typedef {{}} Default_AccountInputs */
 /** @typedef {{}} Detect_ProvidersInputs */
 /** @typedef {{}} Development_BuildInputs */
@@ -112,6 +114,8 @@
 /** @typedef {{}} Hide_RowInputs */
 /** @typedef {{}} HighestInputs */
 /** @typedef {{ hours: NonNullable<unknown> }} Hours_AgoInputs */
+/** @typedef {{ title: NonNullable<unknown> }} Incident_ActiveInputs */
+/** @typedef {{}} Increase_Popover_WidthInputs */
 /** @typedef {{}} InstallInputs */
 /** @typedef {{}} Install_UpdateInputs */
 /** @typedef {{}} InstallingInputs */
@@ -184,6 +188,8 @@
 /** @typedef {{ percent: NonNullable<unknown> }} Percent_UsedInputs */
 /** @typedef {{}} Popover_StyleInputs */
 /** @typedef {{}} Popover_Style_HintInputs */
+/** @typedef {{}} Popover_WidthInputs */
+/** @typedef {{}} Popover_Width_HintInputs */
 /** @typedef {{}} PreferencesInputs */
 /** @typedef {{}} Press_KeysInputs */
 /** @typedef {{}} Press_Keys_EllipsisInputs */
@@ -222,6 +228,7 @@
 /** @typedef {{}} ResetsInputs */
 /** @typedef {{ exact: NonNullable<unknown> }} Resets_AtInputs */
 /** @typedef {{ duration: NonNullable<unknown> }} Resets_InInputs */
+/** @typedef {{}} Restore_Popover_WidthInputs */
 /** @typedef {{ duration: NonNullable<unknown> }} Retrying_Automatically_InInputs */
 /** @typedef {{}} Same_Readings_PowerInputs */
 /** @typedef {{}} SessionInputs */
@@ -454,6 +461,10 @@ export const api_key_dialog_title = /** @type {(inputs: Api_Key_Dialog_TitleInpu
 	return /** @type {LocalizedString} */ (`${i?.provider} key`)
 };
 
+export const api_key_keychain_hint = /** @type {(inputs: Api_Key_Keychain_HintInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`On macOS you can point at a login-Keychain item instead of pasting the key: type kc: followed by the item's name, e.g. kc:MyZaiKey. That is the -s name from security add-generic-password. The name is saved to the [keychain] table in config.toml; the key itself stays in the Keychain.`)
+};
+
 export const api_key_no_answer = /** @type {(inputs: Api_Key_No_AnswerInputs) => LocalizedString} */ (i) => {
 	return /** @type {LocalizedString} */ (`No answer from ${i?.provider} yet. Try again in a moment.`)
 };
@@ -678,6 +689,10 @@ export const days_ago = /** @type {(inputs: Days_AgoInputs) => LocalizedString} 
 	return /** @type {LocalizedString} */ (`${i?.days}d ago`)
 };
 
+export const decrease_popover_width = /** @type {(inputs: Decrease_Popover_WidthInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Decrease width`)
+};
+
 export const default_account = /** @type {(inputs: Default_AccountInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Default`)
 };
@@ -768,6 +783,14 @@ export const highest = /** @type {(inputs: HighestInputs) => LocalizedString} */
 
 export const hours_ago = /** @type {(inputs: Hours_AgoInputs) => LocalizedString} */ (i) => {
 	return /** @type {LocalizedString} */ (`${i?.hours}h ago`)
+};
+
+export const incident_active = /** @type {(inputs: Incident_ActiveInputs) => LocalizedString} */ (i) => {
+	return /** @type {LocalizedString} */ (`Active incident: ${i?.title}`)
+};
+
+export const increase_popover_width = /** @type {(inputs: Increase_Popover_WidthInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Increase width`)
 };
 
 export const install = /** @type {(inputs: InstallInputs) => LocalizedString} */ () => {
@@ -1058,6 +1081,14 @@ export const popover_style_hint = /** @type {(inputs: Popover_Style_HintInputs) 
 	return /** @type {LocalizedString} */ (`Classic shows solid cards with pacing and reset details. Native follows your system's look: glass on macOS, Fluent on Windows.`)
 };
 
+export const popover_width = /** @type {(inputs: Popover_WidthInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Popover Width`)
+};
+
+export const popover_width_hint = /** @type {(inputs: Popover_Width_HintInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`From three quarters to three times this style's own width, in points. Hold an arrow to go faster; the reset arrow restores the original.`)
+};
+
 export const preferences = /** @type {(inputs: PreferencesInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Preferences`)
 };
@@ -1208,6 +1239,10 @@ export const resets_at = /** @type {(inputs: Resets_AtInputs) => LocalizedString
 
 export const resets_in = /** @type {(inputs: Resets_InInputs) => LocalizedString} */ (i) => {
 	return /** @type {LocalizedString} */ (`Resets in ${i?.duration}`)
+};
+
+export const restore_popover_width = /** @type {(inputs: Restore_Popover_WidthInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Restore original width`)
 };
 
 export const retrying_automatically_in = /** @type {(inputs: Retrying_Automatically_InInputs) => LocalizedString} */ (i) => {

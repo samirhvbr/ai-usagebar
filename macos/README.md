@@ -7,11 +7,14 @@ own look — on macOS, one provider at a time behind tabs of logos and values,
 over AppKit glass). Both draw the same provider card: metrics, reset times,
 pace notes, the reset popover, the row menu and account switching.
 
+**Settings → Appearance → Theme** applies to both styles. **System** follows
+macOS appearance changes; **Light** and **Dark** keep the selected appearance.
+
 Install **AI Usage.app** in `/Applications` from the macOS release archive; see
 [INSTALL.md](INSTALL.md) for release and source-build instructions. Its stable
 bundle identity lets menu-bar managers recognize the app, including Hidden Bar
-on macOS 27. The packaging step uses no developer certificate or notarization
-credentials; the standalone executables remain available for CLI use.
+on macOS 27. The Homebrew cask ships a Developer ID–signed, notarized bundle.
+The regular macOS archive also includes standalone executables for CLI use.
 Hidden Bar on macOS 27 can also hide bundles in `~/Applications`, so use the
 system Applications folder; see the install guide's troubleshooting notes.
 The Finder icon reuses `windows/tray-icon.svg`; regenerate its `.icns` sizes
@@ -51,7 +54,7 @@ cargo build --release --bin ai-usagebar-tray
 ./target/release/ai-usagebar-tray
 ```
 
-Needs Node.js 20+ on PATH for the first build (`windows/popover/` Vite bundle).
+Needs Node.js 20.19+ or 22.12+ on PATH for the first build (`windows/popover/` Vite bundle).
 Left-click the status item to toggle the popover. Right-click it for the
 footer's Options menu as a native menu, in the popover's language: Customize
 (Classic only), Settings, Refresh, Detect Providers, Open TUI, Start at Login,
@@ -62,6 +65,12 @@ The popover also toggles from anywhere with a configurable global shortcut,
 **Settings → General → Global Shortcut** (stored as `[tray] shortcut` in
 `config.toml`). On macOS the Command and Option keys are shown as `Cmd` and
 `Option`; the stored value keeps the canonical `Win`/`Alt` spelling.
+
+**Settings → Appearance → Popover Width** sets the popover's width in logical points, between three quarters and three times the active
+style's own width (Classic 320, Native 390) and never wider than the screen. It
+is stored as `[tray] width`; the reset arrow removes the key, and with the key
+absent the width is unchanged. The control is described in
+[windows/README.md](../windows/README.md).
 
 ![Right-click menu under the menu bar icon — Customize, Settings, Refresh, Detect Providers, Open TUI, Start at Login (checked), Check for Updates, About and Quit](../screenshots/macos-tray-right-click-menu.png)
 
@@ -98,6 +107,11 @@ usable window do not show a goal.
 A legacy Swift `NSMenu` (`ai-usagebar-menubar.swift`) remains in this folder
 for the old dropdown. Prefer the tray.
 
+Run its logic tests with `./macos/run-tests.sh`. The compiled harness runs
+with a fresh temporary Foundation home and a minimal environment, so a local
+`config.toml` cannot change its account-selection expectations. Compilation
+still inherits the caller's SDK and toolchain settings.
+
 > **Installing?** Follow the step-by-step in **[INSTALL.md](INSTALL.md)**.
 
 ## Vendor scope
@@ -120,11 +134,15 @@ The selector dynamically discovers **all providers** that ship in the binary via
 - **Included-usage pools:** Cursor (Cursor Models and Other Models, both reset
   on the billing cycle).
 - **Balance-only:** OpenRouter, DeepSeek, DeepInfra, Kilo, Novita,
-  Moonshot, Grok (xAI), Lyceum, and Anthropic API. These have no 5h/weekly
+  Moonshot, Grok (xAI), Lyceum, MartLLM, and Anthropic API. These have no 5h/weekly
   quota windows, so the app
   shows their balance/credits in the header (`cr <amount>`) and suppresses the
   session/weekly rows. Anthropic API additionally renders a spend-vs-limit
-  bar when a monthly limit is configured.
+  bar when a monthly limit is configured. The legacy menu bar shows the
+  Experiential Labs wallet only; the tray popover also displays its daily
+  allowance when the API reports one.
+- **Rated cost only:** Fireworks shows `MTD <amount>` for the current UTC
+  month, without balance or quota rows.
 
 The app uses `ai-usagebar vendors --json` as its canonical metadata source so
 vendor availability, authentication status, and CLI requirements always match the
@@ -137,11 +155,15 @@ Antigravity has no credential file to check, so the Vendors pane treats it as
 directories (`~/.gemini/{antigravity,antigravity-cli,antigravity-ide}`) — the
 binary itself discovers whichever local server is actually reachable
 (Antigravity 2.0, the IDE, or an interactive `agy` session) via `lsof` at fetch
-time, so one of those must be running for quota to load.
+time. When none is found, or a running `agy` cannot be queried, it falls back
+to the Google session Antigravity saved at sign-in (the login Keychain, or the
+`agy` CLI's token file): it asks `agy -p "/quota"` first when `agy` is
+installed, keeps `agy`'s last reading (marked stale) when `agy` does not
+answer. Direct Cloud Code requests are disabled by default.
 
 ## Requirements
 
-- Rust (`rustc` 1.90+) and **Node.js 20+** (the tray embeds the Vite popover).
+- Rust (`rustc` 1.90+) and **Node.js 20.19+ or 22.12+** (the tray embeds the Vite popover).
 - Run `claude` once on the Mac so its OAuth creds are in the login **Keychain**;
   ai-usagebar reads them there automatically (no env vars).
 
@@ -299,7 +321,9 @@ Entries from `[[openai.accounts]]` appear as “Codex · label” in the provide
 submenu, Preferences, Overview, and the vendor-cycle shortcut. Each is fetched
 with `--vendor openai --account <label>`; Rust resolves its `codex_auth_path`
 and keeps its cache separate. Named accounts do not require a default Codex
-login. Disabling `[openai]` hides all its accounts.
+login. Set `[openai] show_default_account = false` to hide the default
+(unnamed) Codex entry once every login is named. Disabling `[openai]` hides
+all its accounts.
 
 Setting `[ui] overview_vendors = ["openai"]` includes all configured Codex
 accounts. Each Overview checkbox still controls that account's visibility.

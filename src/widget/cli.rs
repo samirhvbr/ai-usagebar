@@ -166,6 +166,9 @@ pub enum Command {
         /// Machine-readable output.
         #[arg(long)]
         json: bool,
+        /// Sample fresh quota readings locally and include recent trends.
+        #[arg(long, requires = "json")]
+        trend: bool,
         /// Add a usage-priority ranking to the JSON document: which provider's
         /// weekly quota is projected to reset unused. Records a small local
         /// history of quota percentages to estimate the recent pace. Off by
@@ -451,6 +454,11 @@ pub enum Vendor {
     #[value(name = "modelstudio")]
     ModelStudio,
     Lyceum,
+    #[value(name = "explabs")]
+    ExperientialLabs,
+    #[value(name = "martllm")]
+    MartLlm,
+    Fireworks,
     Devin,
     MuseCode,
     Cline,
@@ -492,6 +500,9 @@ impl Vendor {
             Vendor::OrcaRouter => crate::vendor::VendorId::OrcaRouter,
             Vendor::ModelStudio => crate::vendor::VendorId::ModelStudio,
             Vendor::Lyceum => crate::vendor::VendorId::Lyceum,
+            Vendor::ExperientialLabs => crate::vendor::VendorId::ExperientialLabs,
+            Vendor::MartLlm => crate::vendor::VendorId::MartLlm,
+            Vendor::Fireworks => crate::vendor::VendorId::Fireworks,
             Vendor::Devin => crate::vendor::VendorId::Devin,
             Vendor::MuseCode => crate::vendor::VendorId::MuseCode,
             Vendor::Cline => crate::vendor::VendorId::Cline,
@@ -598,6 +609,9 @@ fn id_to_vendor(id: crate::vendor::VendorId) -> Vendor {
         crate::vendor::VendorId::OrcaRouter => Vendor::OrcaRouter,
         crate::vendor::VendorId::ModelStudio => Vendor::ModelStudio,
         crate::vendor::VendorId::Lyceum => Vendor::Lyceum,
+        crate::vendor::VendorId::ExperientialLabs => Vendor::ExperientialLabs,
+        crate::vendor::VendorId::MartLlm => Vendor::MartLlm,
+        crate::vendor::VendorId::Fireworks => Vendor::Fireworks,
         crate::vendor::VendorId::Devin => Vendor::Devin,
         crate::vendor::VendorId::MuseCode => Vendor::MuseCode,
         crate::vendor::VendorId::Cline => Vendor::Cline,
@@ -775,11 +789,22 @@ mod tests {
             cli.command,
             Some(Command::Usage {
                 json: true,
+                trend: false,
                 priorities: false,
                 recent_hours: 3,
                 alert_unused_percent: 50,
                 alert_hours: 24,
             })
+        ));
+    }
+
+    #[test]
+    fn trends_require_json() {
+        assert!(Cli::try_parse_from(["ai-usagebar", "usage", "--trend"]).is_err());
+        let cli = Cli::parse_from(["ai-usagebar", "usage", "--json", "--trend"]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::Usage { trend: true, .. })
         ));
     }
 

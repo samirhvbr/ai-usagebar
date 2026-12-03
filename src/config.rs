@@ -85,7 +85,18 @@ pub struct Config {
     pub custom: Vec<CustomProviderConfig>,
     pub cline: ClineConfig,
     pub deeprelay: DeepRelayConfig,
+    pub explabs: ExperientialLabsConfig,
+    pub martllm: MartLlmConfig,
+    pub fireworks: FireworksConfig,
     pub mistral: MistralConfig,
+    /// Generic macOS Keychain source for vendor API keys: vendor slug (or
+    /// `"vendor.label"` for a named `[[vendor.accounts]]` entry) → the
+    /// *service name* of a login-Keychain generic-password item the user
+    /// created. Consulted only after the env var and the inline `api_key`
+    /// missed, so it never masks either. Off macOS the entries are validated,
+    /// but they are never read and do not count as a configured credential.
+    #[serde(default)]
+    pub keychain: std::collections::BTreeMap<String, String>,
 }
 
 /// UI / dispatch preferences. Currently just `primary` — which vendor the
@@ -103,11 +114,32 @@ pub struct UiConfig {
     pub overview_vendors: Option<Vec<VendorId>>,
     /// Layout style for vendor navigation in the TUI: sidebar | navbar | none.
     pub vendor_box: Option<VendorBoxStyle>,
+    /// Whether to ask each provider's official status page what it flags as
+    /// abnormal and colour the provider's name with it. `None` → on.
+    pub provider_status: Option<bool>,
+    /// Accounts turned off one by one, by the id `usage --json` gives their
+    /// entry (`openai@personal`, `anthropic`, `custom:example@work`). A listed
+    /// account is left out of the TUI and the report and is not fetched; its
+    /// config block, credentials and cache are untouched. An id that matches
+    /// no account does nothing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_accounts: Vec<String>,
 }
 
 impl UiConfig {
+    /// `false` only when `[ui] provider_status = false`: no status page is
+    /// contacted and no entry carries an `incident`.
+    pub fn provider_status(&self) -> bool {
+        self.provider_status.unwrap_or(true)
+    }
+
     pub fn vendor_box(&self) -> VendorBoxStyle {
         self.vendor_box.unwrap_or_default()
+    }
+
+    /// Whether `[ui] hidden_accounts` lists this report entry id.
+    pub fn is_account_hidden(&self, id: &str) -> bool {
+        self.hidden_accounts.iter().any(|hidden| hidden == id)
     }
 }
 
@@ -123,6 +155,10 @@ pub struct TrayConfig {
     /// How often the tray re-reads every provider, in minutes: 1, 5, 10, 15, 30 or 60.
     /// The footer's Refresh is always immediate. `None` → 5.
     pub refresh_minutes: Option<u64>,
+    /// Popover width in logical points, for whichever style is active. `None` →
+    /// each style's own width. The tray holds a set value to three quarters
+    /// and three times that width and to the screen; see `tray::style`.
+    pub width: Option<u16>,
     /// What the tray does when a newer release is published.
     pub updates: Option<UpdateMode>,
     /// macOS menu-bar presentation: `icon`, `bars` (default), `provider`
@@ -131,12 +167,17 @@ pub struct TrayConfig {
     /// Whether the `name` style draws the short name beside the logo.
     /// `None` → shown. A provider with no logo shows its name regardless.
     pub menu_bar_short_name: Option<bool>,
+    /// Absolute path of `hyprctl` used by the opt-in Linux tray on Hyprland.
+    /// `None` → `/usr/bin/hyprctl`. Never searched on `PATH`.
+    pub hyprctl_binary: Option<PathBuf>,
 }
 
 /// Poll intervals the tray offers, in minutes. The provider cache TTL is
 /// 60 s regardless; this only decides how often the tray asks.
 pub const TRAY_REFRESH_MINUTES: [u64; 6] = [1, 5, 10, 15, 30, 60];
 const DEFAULT_TRAY_REFRESH_MINUTES: u64 = 5;
+/// Only used when `[tray] hyprctl_binary` is absent: the historical fixed path.
+pub const DEFAULT_HYPRCTL: &str = "/usr/bin/hyprctl";
 
 /// Quota-threshold desktop notifications. On by default at 97%: the bar's
 /// whole job is to make an exhausted window visible before a request fails,
@@ -170,6 +211,12 @@ impl TrayConfig {
 
     pub fn menu_bar_short_name(&self) -> bool {
         self.menu_bar_short_name.unwrap_or(true)
+    }
+
+    pub fn hyprctl_binary(&self) -> PathBuf {
+        self.hyprctl_binary
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_HYPRCTL))
     }
 }
 
@@ -304,6 +351,11 @@ pub struct AnthropicConfig {
     /// Keychain/`~/.claude` login doesn't add a redundant "Claude" tab. Ignored
     /// when there are no named accounts, so Anthropic never loses its only tab.
     pub show_default_account: bool,
+    /// Display name for the default (unnamed) Claude account, e.g. `home`,
+    /// so its tab reads `Claude · home` as a named account's does. Display
+    /// only: the default account's credentials, cache and `--account` selection
+    /// are unchanged. Unset (or blank) keeps the plain `Claude` label.
+    pub default_label: Option<String>,
     /// Where the Claude **Desktop app**'s saved account profiles live. Defaults
     /// to `~/.claude-acc/profiles`, the store claude-acc
     /// (<https://github.com/ohmaseclaro/claude-acc>) creates — `account switch`
@@ -323,6 +375,7 @@ impl Default for AnthropicConfig {
             accounts: Vec::new(),
             accounts_dir: None,
             show_default_account: true,
+            default_label: None,
             desktop_profiles_dir: None,
             desktop_prepare_binary: None,
         }
@@ -406,6 +459,15 @@ impl CredentialProbes<'static> {
 }
 
 impl AnthropicConfig {
+    /// `default_label` as a single trimmed line, or `None` when unset or blank.
+    /// Display only. Validation rejects control characters on load, so the
+    /// line collapse here is a second guard for values built in code.
+    pub fn resolved_default_label(&self) -> Option<String> {
+        let label = crate::display::sanitize_untrusted_line(self.default_label.as_deref()?);
+        let label = label.trim();
+        (!label.is_empty()).then(|| label.to_string())
+    }
+
     /// Every extra account: the explicit `[[anthropic.accounts]]` entries plus
     /// any auto-discovered under [`accounts_dir`](AnthropicConfig::accounts_dir).
     /// Explicit entries take precedence on a label clash. This is what tabs and
@@ -881,6 +943,215 @@ pub fn set_vendor_enabled_in_doc(
     set_bool(doc, vendor.config_section(), "enabled", enabled)
 }
 
+/// Turn individual accounts on or off in `[ui] hidden_accounts`, over an
+/// already-open document: `(id, false)` adds the id, `(id, true)` removes it.
+///
+/// The list is edited in place. An update that changes nothing (no updates,
+/// hiding an id already listed, showing one that is not) leaves the document
+/// as it was, so a save that touched no account row rewrites nothing. Every
+/// other id keeps its place, its line and the comment beside it. The key is
+/// removed only when this call takes the last id out; an empty list the user
+/// wrote stays.
+///
+/// ```
+/// use ai_usagebar::config::set_hidden_accounts_in_doc;
+///
+/// let mut doc: toml_edit::DocumentMut = "[ui]\n".parse().unwrap();
+/// let hide = [("openai@work".to_string(), false)];
+/// set_hidden_accounts_in_doc(&mut doc, &hide).unwrap();
+/// assert_eq!(doc.to_string(), "[ui]\nhidden_accounts = [\"openai@work\"]\n");
+/// ```
+pub fn set_hidden_accounts_in_doc(
+    doc: &mut toml_edit::DocumentMut,
+    updates: &[(String, bool)],
+) -> Result<()> {
+    for (id, visible) in updates {
+        if *visible {
+            show_account_in_doc(doc, id)?;
+        } else {
+            hide_account_in_doc(doc, id)?;
+        }
+    }
+    Ok(())
+}
+
+/// `[ui] hidden_accounts` as an editable array; `None` when the key is absent.
+fn hidden_accounts_array_mut(
+    doc: &mut toml_edit::DocumentMut,
+) -> Result<Option<&mut toml_edit::Array>> {
+    let Some(item) = doc
+        .get_mut("ui")
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .and_then(|ui| ui.get_mut("hidden_accounts"))
+    else {
+        return Ok(None);
+    };
+    let found = item.type_name();
+    item.as_array_mut().map(Some).ok_or_else(|| {
+        AppError::Other(format!(
+            "config.toml: [ui] hidden_accounts is {found}, expected an array of account ids"
+        ))
+    })
+}
+
+/// Add `id` to `[ui] hidden_accounts`, creating the key when it is absent.
+fn hide_account_in_doc(doc: &mut toml_edit::DocumentMut, id: &str) -> Result<()> {
+    let Some(list) = hidden_accounts_array_mut(doc)? else {
+        let list: toml_edit::Array = std::iter::once(id).collect();
+        let list = toml_edit::Value::Array(list);
+        return set_value(doc, "ui", "hidden_accounts", Some(list));
+    };
+    if !list.iter().any(|listed| listed.as_str() == Some(id)) {
+        push_array_item_on_its_own_line(list, id);
+    }
+    Ok(())
+}
+
+/// Take `id` out of `[ui] hidden_accounts`, and the key with it when that was
+/// its last id.
+fn show_account_in_doc(doc: &mut toml_edit::DocumentMut, id: &str) -> Result<()> {
+    let Some(list) = hidden_accounts_array_mut(doc)? else {
+        return Ok(());
+    };
+    let listed_before = list.len();
+    let position = |list: &toml_edit::Array| {
+        let mut items = list.iter();
+        items.position(|listed| listed.as_str() == Some(id))
+    };
+    while let Some(index) = position(list) {
+        remove_array_item_with_its_comment(list, index);
+    }
+    let emptied = list.is_empty() && listed_before > 0;
+    // Not through `set_value`: the table is known to exist here, and nothing
+    // else in it changes.
+    if emptied
+        && let Some(ui) = doc
+            .get_mut("ui")
+            .and_then(toml_edit::Item::as_table_like_mut)
+    {
+        ui.remove("hidden_accounts");
+    }
+    Ok(())
+}
+
+/// Array decor split at its first line break. toml_edit keeps the comment
+/// that follows an item on the same line in the decor of whatever comes next
+/// (the next item's prefix, or the array's trailing text), so the first half
+/// belongs to the item before and the second half to what follows.
+fn array_decor_at_first_line_break(decor: &str) -> (&str, &str) {
+    decor
+        .find('\n')
+        .map_or((decor, ""), |at| decor.split_at(at))
+}
+
+/// The same-line comment at the head of a piece of array decor, or nothing.
+fn array_decor_same_line_comment(decor: &str) -> &str {
+    let (same_line, _) = array_decor_at_first_line_break(decor);
+    if same_line.contains('#') {
+        same_line
+    } else {
+        ""
+    }
+}
+
+fn array_item_prefix(item: &toml_edit::Value) -> String {
+    let prefix = item.decor().prefix().and_then(|raw| raw.as_str());
+    prefix.unwrap_or_default().to_owned()
+}
+
+/// The text between an array's last item and its closing bracket. With a
+/// trailing comma toml_edit keeps it as the array's trailing text; without
+/// one it is the last item's suffix. `last` is that item.
+fn array_closing_decor(list: &toml_edit::Array, last: &toml_edit::Value) -> String {
+    let suffix = last.decor().suffix().and_then(|raw| raw.as_str());
+    let trailing = list.trailing().as_str();
+    format!(
+        "{}{}",
+        suffix.unwrap_or_default(),
+        trailing.unwrap_or_default()
+    )
+}
+
+/// The prefix for the item that follows a removed one: the comment of the
+/// item before the gap, then the following item's own lines. `removed` and
+/// `following` are the two prefixes as they were.
+fn array_item_prefix_after_removal(removed: &str, following: &str) -> String {
+    if !following.contains('\n') {
+        // Same line as the removed item: it takes that item's position.
+        return removed.to_owned();
+    }
+    let own_lines = array_decor_at_first_line_break(following).1;
+    format!("{}{own_lines}", array_decor_same_line_comment(removed))
+}
+
+/// The text before the closing bracket after the last item was removed: the
+/// comment of the item that is last now, then the line break before the
+/// bracket. `removed` is the removed item's prefix, `closing` the text that
+/// stood between it and the bracket.
+fn array_closing_after_removal(removed: &str, closing: &str) -> String {
+    let comment = array_decor_same_line_comment(removed);
+    if closing.contains('\n') {
+        let line_break = array_decor_at_first_line_break(closing).1;
+        return format!("{comment}{line_break}");
+    }
+    if comment.is_empty() {
+        return closing.to_owned();
+    }
+    // A comment runs to the end of its line: the bracket needs its own.
+    format!("{comment}\n")
+}
+
+/// Remove `list[index]` together with the comment on its line. A plain
+/// `Array::remove` would hand that comment to the item before it and drop the
+/// comment that item had.
+fn remove_array_item_with_its_comment(list: &mut toml_edit::Array, index: usize) {
+    let removed = list.remove(index);
+    let prefix = array_item_prefix(&removed);
+    if let Some(following) = list.get_mut(index) {
+        let kept = array_item_prefix_after_removal(&prefix, &array_item_prefix(following));
+        following.decor_mut().set_prefix(kept);
+        return;
+    }
+    let closing = array_closing_decor(list, &removed);
+    list.set_trailing(array_closing_after_removal(&prefix, &closing));
+}
+
+/// The decor for an id appended to a list: `(its prefix, the text between it
+/// and the closing bracket)`. `last_prefix` is the prefix of the item that was
+/// last, `closing` the text that stood between that item and the bracket.
+fn array_decor_for_appended_item(last_prefix: &str, closing: &str) -> (String, String) {
+    if !closing.contains('\n') {
+        // A list on one line: the new id follows the last one.
+        return (" ".to_owned(), closing.to_owned());
+    }
+    let indent = last_prefix
+        .rfind('\n')
+        .map_or("\n", |at| &last_prefix[at..]);
+    let comment = array_decor_same_line_comment(closing);
+    let line_break = array_decor_at_first_line_break(closing).1;
+    (format!("{comment}{indent}"), line_break.to_owned())
+}
+
+/// Append `id` to `list`. In a list written over several lines the new id gets
+/// a line of its own, indented like the last one and placed after that item's
+/// comment; a plain `Array::push` would put it on the last item's line, ahead
+/// of the comment.
+fn push_array_item_on_its_own_line(list: &mut toml_edit::Array, id: &str) {
+    let Some(last) = list.iter().last() else {
+        return list.push(id);
+    };
+    let closing = array_closing_decor(list, last);
+    let (prefix, closing) = array_decor_for_appended_item(&array_item_prefix(last), &closing);
+    // The text that closed the list moves behind the new last item.
+    if let Some(last) = list.iter_mut().last() {
+        last.decor_mut().set_suffix("");
+    }
+    let mut item = toml_edit::Value::from(id);
+    item.decor_mut().set_prefix(prefix);
+    list.push_formatted(item);
+    list.set_trailing(closing);
+}
+
 /// A TOML error as `line L, column C: message`. `toml` and `toml_edit` both
 /// quote the offending source line in their `Display`, and in `config.toml`
 /// that line can hold an inline `api_key`: one missing quote around a key put
@@ -1192,8 +1463,8 @@ impl Default for OpenAiConfig {
 #[serde(default)]
 pub struct CopilotConfig {
     pub enabled: bool,
-    /// Path to the official GitHub CLI. Unset looks `gh` up on `PATH`, which
-    /// is how `gh` is normally installed; set it to pin the executable.
+    /// Path to the official GitHub CLI. Unset tries `PATH`, then standard
+    /// Homebrew locations on macOS. Set it to pin one executable.
     pub gh_binary: Option<PathBuf>,
     /// Extra Copilot accounts beyond whichever one `gh` has active, each
     /// selected with `--account <label>` (issue #378). Empty by default, so an
@@ -1948,6 +2219,65 @@ impl Default for DeepRelayConfig {
     }
 }
 
+/// Experiential Labs wallet and plan usage (`GET /api/v1/credits`).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ExperientialLabsConfig {
+    pub enabled: bool,
+    pub api_key_env: String,
+    pub api_key: Option<String>,
+}
+
+impl Default for ExperientialLabsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            api_key_env: VendorId::ExperientialLabs.api_key_env().into(),
+            api_key: None,
+        }
+    }
+}
+
+/// MartLLM's prepaid wallet (`GET /v1/balance`).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct MartLlmConfig {
+    pub enabled: bool,
+    pub api_key_env: String,
+    pub api_key: Option<String>,
+}
+
+impl Default for MartLlmConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            api_key_env: VendorId::MartLlm.api_key_env().into(),
+            api_key: None,
+        }
+    }
+}
+
+/// Fireworks' account billing-summary endpoint.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct FireworksConfig {
+    pub enabled: bool,
+    pub account_id: Option<String>,
+    pub api_key_env: String,
+    pub api_key: Option<String>,
+}
+
+impl Default for FireworksConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            account_id: None,
+            api_key_env: VendorId::Fireworks.api_key_env().into(),
+            api_key: None,
+        }
+    }
+}
+
 /// Mistral's monthly API and Vibe Code budgets (`GET /v1/billing/budget`).
 ///
 /// Key-only and opt-in. The key comes from `MISTRAL_API_KEY` or an inline
@@ -2168,6 +2498,13 @@ pub struct AntigravityConfig {
     /// managed separately: a signed-out IDE language server answers 401/403,
     /// which outranks and masks a working `agy` session (#405).
     pub ide_language_server: bool,
+    /// Fall back to Google's Cloud Code API using the saved OAuth session
+    /// (default false). Disabled by default so ai-usagebar only uses
+    /// local/official sources (status line, loopback `language_server` RPC,
+    /// and `agy -p "/quota"`), never sending direct requests to
+    /// `cloudcode-pa.googleapis.com` or refreshing Google OAuth tokens unless
+    /// explicitly opted in.
+    pub oauth_fallback: bool,
 }
 
 impl Default for AntigravityConfig {
@@ -2178,6 +2515,7 @@ impl Default for AntigravityConfig {
             oauth_client_id: None,
             oauth_client_secret: None,
             ide_language_server: true,
+            oauth_fallback: false,
         }
     }
 }
@@ -2315,6 +2653,13 @@ pub struct CustomProviderConfig {
     /// A built-in vendor slug whose mark supporting frontends may use.
     /// `None` preserves the custom provider's `short_name` tag.
     pub brand: Option<String>,
+    /// Optional service group slug (`[a-z0-9][a-z0-9_-]{0,31}`). Must be set
+    /// together with `account` so participating entries share one category with
+    /// account tabs (`custom:<group>@<account>`) while keeping their own `id`,
+    /// endpoint, credentials, and cache directory.
+    pub group: Option<String>,
+    /// Optional account label paired with `group`.
+    pub account: Option<String>,
     pub enabled: bool,
     /// `https://` unless `allow_http`; never carries `user:pass@`.
     pub url: String,
@@ -2345,6 +2690,8 @@ impl Default for CustomProviderConfig {
             name: String::new(),
             short_name: String::new(),
             brand: None,
+            group: None,
+            account: None,
             enabled: false,
             url: String::new(),
             allow_http: false,
@@ -2421,6 +2768,15 @@ impl CustomProviderConfig {
         format!("[[custom]] id = {:?}", self.id)
     }
 
+    /// Stable report id: `custom:<group>@<account>` when grouped, otherwise
+    /// `custom:<id>`. Cache directories and `--vendor` lookup still key on `id`.
+    pub fn report_id(&self) -> String {
+        match (self.group.as_deref(), self.account.as_deref()) {
+            (Some(group), Some(account)) => format!("custom:{group}@{account}"),
+            _ => format!("custom:{}", self.id),
+        }
+    }
+
     /// Env var (when `api_key_env` is set) → inline `api_key` → a
     /// `Credentials` error that names the section and never the key.
     pub fn resolve_api_key(&self) -> Result<String> {
@@ -2480,6 +2836,25 @@ impl CustomProviderConfig {
                 "brand {brand:?} must name a built-in vendor (it borrows that \
                  vendor's mark); leave it unset to keep the short_name tag"
             )));
+        }
+        match (self.group.as_deref(), self.account.as_deref()) {
+            (None, None) => {}
+            (Some(_), None) | (None, Some(_)) => {
+                return Err(bad(
+                    "`group` and `account` must be set together on a [[custom]] entry".into(),
+                ));
+            }
+            (Some(group), Some(account)) => {
+                if !is_valid_custom_id(group) {
+                    return Err(bad(format!(
+                        "group {group:?} must match [a-z0-9][a-z0-9_-]{{0,31}}"
+                    )));
+                }
+                if account.contains('@') {
+                    return Err(bad(format!("account {account:?} must not contain '@'")));
+                }
+                validate_account_label_for(&section, account)?;
+            }
         }
         let url = reqwest::Url::parse(&self.url)
             .map_err(|_| bad(format!("url {:?} is not a valid URL", self.url)))?;
@@ -2779,6 +3154,7 @@ impl Config {
         expand_tilde_opt(&mut self.supergrok.auth_path);
         expand_tilde_opt(&mut self.supergrok.config_path);
         expand_tilde_opt(&mut self.copilot.gh_binary);
+        expand_tilde_opt(&mut self.tray.hyprctl_binary);
         if let Some(paths) = &mut self.cline.auth_paths {
             for path in paths {
                 *path = expand_tilde(path);
@@ -2832,6 +3208,9 @@ impl Config {
             self.antigravity.oauth_client_secret.as_deref(),
             self.cline.api_key.as_deref(),
             self.deeprelay.api_key.as_deref(),
+            self.explabs.api_key.as_deref(),
+            self.martllm.api_key.as_deref(),
+            self.fireworks.api_key.as_deref(),
             self.mistral.api_key.as_deref(),
         ]
         .into_iter()
@@ -2941,6 +3320,9 @@ impl Config {
             VendorId::Droid => self.droid.enabled,
             VendorId::MuseCode => self.muse.enabled,
             VendorId::DeepRelay => self.deeprelay.enabled,
+            VendorId::ExperientialLabs => self.explabs.enabled,
+            VendorId::MartLlm => self.martllm.enabled,
+            VendorId::Fireworks => self.fireworks.enabled,
             VendorId::Mistral => self.mistral.enabled,
         }
     }
@@ -2971,6 +3353,9 @@ impl Config {
             VendorId::OrcaRouter => &self.orcarouter.api_key_env,
             VendorId::Lyceum => &self.lyceum.api_key_env,
             VendorId::DeepRelay => &self.deeprelay.api_key_env,
+            VendorId::ExperientialLabs => &self.explabs.api_key_env,
+            VendorId::MartLlm => &self.martllm.api_key_env,
+            VendorId::Fireworks => &self.fireworks.api_key_env,
             VendorId::Mistral => &self.mistral.api_key_env,
             VendorId::Cline => &self.cline.api_key_env,
             // Fixed names: OAuth-first providers whose environment override is
@@ -3015,6 +3400,9 @@ impl Config {
             VendorId::OrcaRouter => self.orcarouter.api_key.as_deref(),
             VendorId::Lyceum => self.lyceum.api_key.as_deref(),
             VendorId::DeepRelay => self.deeprelay.api_key.as_deref(),
+            VendorId::ExperientialLabs => self.explabs.api_key.as_deref(),
+            VendorId::MartLlm => self.martllm.api_key.as_deref(),
+            VendorId::Fireworks => self.fireworks.api_key.as_deref(),
             VendorId::Mistral => self.mistral.api_key.as_deref(),
             VendorId::Cline => self.cline.api_key.as_deref(),
             VendorId::Anthropic
@@ -3051,6 +3439,31 @@ impl Config {
         VendorId::Minimax,
         VendorId::OrcaRouter,
         VendorId::Lyceum,
+    ];
+
+    /// Every vendor whose key resolution goes through
+    /// [`Config::resolve_account_api_key_for`] — the shared chain the
+    /// `[keychain]` table serves both the account-array vendors and the
+    /// single-key vendors the widget and TUI route the same way.
+    pub const KEYCHAIN_VENDORS: [VendorId; 18] = [
+        VendorId::AnthropicApi,
+        VendorId::Zai,
+        VendorId::Openrouter,
+        VendorId::Deepseek,
+        VendorId::Deepinfra,
+        VendorId::Kilo,
+        VendorId::Novita,
+        VendorId::Moonshot,
+        VendorId::Grok,
+        VendorId::Minimax,
+        VendorId::OrcaRouter,
+        VendorId::Lyceum,
+        VendorId::Synthetic,
+        VendorId::DeepRelay,
+        VendorId::ExperientialLabs,
+        VendorId::MartLlm,
+        VendorId::Fireworks,
+        VendorId::Mistral,
     ];
 
     /// The named `[[<vendor>.accounts]]` array, or `None` for a vendor that
@@ -3099,6 +3512,25 @@ impl Config {
     /// label for a vendor without the array fails loudly rather than falling
     /// back to the default key, which would show the wrong account's usage.
     pub fn resolve_account_api_key_for(&self, id: VendorId, label: Option<&str>) -> Result<String> {
+        // Off macOS there is no Keychain to ask, so a `[keychain]` entry
+        // changes nothing and the usual missing-key error is returned.
+        let lookup: Option<&KeychainLookup> = if crate::keychain::SUPPORTED {
+            Some(&crate::keychain::read_generic_password)
+        } else {
+            None
+        };
+        self.resolve_account_api_key_for_with(id, label, lookup)
+    }
+
+    /// [`Self::resolve_account_api_key_for`] with the Keychain lookup
+    /// injected, so the `[keychain]` tier is unit-testable without a real
+    /// Keychain (the hermeticity invariant).
+    pub(crate) fn resolve_account_api_key_for_with(
+        &self,
+        id: VendorId,
+        label: Option<&str>,
+        keychain: Option<&KeychainLookup>,
+    ) -> Result<String> {
         // The missing-key error predates `display_name()`; Z.AI's always said
         // "Zai", and its section is derived from this spelling.
         let name = match id {
@@ -3108,7 +3540,10 @@ impl Config {
             other => other.display_name(),
         };
         let Some(label) = label else {
-            return resolve_api_key(name, self.api_key_env_for(id), self.inline_api_key(id));
+            return resolve_api_key(name, self.api_key_env_for(id), self.inline_api_key(id))
+                // Env and inline both missed: the `[keychain]` table's entry
+                // for this vendor's default account is the last source.
+                .or_else(|error| self.keychain_api_key(id.config_section(), keychain, error));
         };
         let slug = id.config_section();
         let account = api_key_account(slug, self.api_key_accounts(id).unwrap_or(&[]), label)?;
@@ -3119,6 +3554,56 @@ impl Config {
             account.api_key_env.as_deref().unwrap_or(""),
             account.api_key.as_deref(),
         )
+        .or_else(|error| {
+            // Same last-resort tier for the named account, keyed
+            // `"vendor.label"` so it can never resolve another account's —
+            // or the default's — key (the issues #14/#15 rule).
+            self.keychain_api_key(&format!("{slug}.{label}"), keychain, error)
+        })
+    }
+
+    /// The `[keychain]` service-name entry for a vendor's default account
+    /// (`label = None`, keyed `<section>`) or a named account (keyed
+    /// `<section>.<label>`), if configured. This only looks at the config
+    /// and reads no Keychain item, so the catalog can count a configured
+    /// entry without spawning `security` at frontend start.
+    pub fn keychain_entry(&self, id: VendorId, label: Option<&str>) -> Option<&str> {
+        let section = id.config_section();
+        match label {
+            Some(label) => self.keychain.get(&format!("{section}.{label}")),
+            None => self.keychain.get(section),
+        }
+        .map(String::as_str)
+    }
+
+    /// The `[keychain]` tier for `key` (`<slug>` or `<slug>.<label>`).
+    ///
+    /// When no entry is declared, or this platform has no Keychain (`lookup`
+    /// is `None`), the caller's `missing` error is returned unchanged, so
+    /// users who did not opt in see what they always saw. A declared entry
+    /// gets a Keychain error in every failing case, because `missing` says
+    /// "export ZAI_API_KEY" and never mentions the table the user
+    /// configured. If the item is absent, the error names the service and
+    /// the command that creates it. A locked Keychain or a denied ACL
+    /// returns the lookup's error as is.
+    fn keychain_api_key(
+        &self,
+        key: &str,
+        lookup: Option<&KeychainLookup>,
+        missing: AppError,
+    ) -> Result<String> {
+        let (Some(service), Some(lookup)) = (self.keychain.get(key), lookup) else {
+            return Err(missing);
+        };
+        match lookup(service)? {
+            Some(value) if !value.is_empty() => Ok(value),
+            _ => Err(AppError::Credentials(format!(
+                "[keychain] {key} names the Keychain item {service:?}, but the login \
+                 Keychain has no generic-password item with that service for account \
+                 $USER. Create it with `security add-generic-password -a \"$USER\" -s \
+                 <service> -w`, or correct the name in config.toml."
+            ))),
+        }
     }
 
     /// The optional OpenRouter *management* key for the default or a named
@@ -3196,6 +3681,43 @@ impl Config {
     /// labels are both CLI selectors and TUI tab identities, so duplicates
     /// would make either destination ambiguous.
     pub fn validate(&self) -> Result<()> {
+        if let Some(account_id) = &self.fireworks.account_id {
+            crate::fireworks::validate_account_id(account_id)?;
+        }
+        for (key, service) in &self.keychain {
+            if let Err(reason) = crate::keychain::validate_service_name(service) {
+                return Err(AppError::Other(format!(
+                    "[keychain] {key:?}: the Keychain service name {reason}"
+                )));
+            }
+            let (section, label) = match key.split_once('.') {
+                Some((section, label)) => (section, Some(label)),
+                None => (key.as_str(), None),
+            };
+            let Some(id) = Self::KEYCHAIN_VENDORS
+                .into_iter()
+                .find(|id| id.config_section() == section)
+            else {
+                let served: Vec<&str> = Self::KEYCHAIN_VENDORS
+                    .iter()
+                    .map(|id| id.config_section())
+                    .collect();
+                return Err(AppError::Other(format!(
+                    "[keychain] {key:?}: {section:?} is not a vendor section this table \
+                     serves, so the entry would never be read (it serves: {})",
+                    served.join(", ")
+                )));
+            };
+            if let Some(label) = label
+                && !self
+                    .api_key_accounts(id)
+                    .is_some_and(|accounts| accounts.iter().any(|a| a.label == label))
+            {
+                return Err(AppError::Other(format!(
+                    "[keychain] {key:?}: no [[{section}.accounts]] entry labeled {label:?}"
+                )));
+            }
+        }
         if let Some(minutes) = self.tray.refresh_minutes
             && !TRAY_REFRESH_MINUTES.contains(&minutes)
         {
@@ -3282,6 +3804,23 @@ impl Config {
                 self.minimax.region
             )));
         }
+        // Only Linux uses this executable. A shared config should not
+        // reject a Unix path when read by a Windows or macOS host.
+        if cfg!(target_os = "linux")
+            && let Some(path) = &self.tray.hyprctl_binary
+        {
+            if path.as_os_str().is_empty() {
+                return Err(AppError::Other(
+                    "[tray] hyprctl_binary must not be empty".into(),
+                ));
+            }
+            // A bare name would make `Command` search PATH.
+            if !path.is_absolute() {
+                return Err(AppError::Other(
+                    "[tray] hyprctl_binary must be an absolute path".into(),
+                ));
+            }
+        }
         if self.supergrok.grok_binary.as_os_str().is_empty() {
             return Err(AppError::Other(
                 "[supergrok] grok_binary must not be empty".into(),
@@ -3304,6 +3843,21 @@ impl Config {
                 return Err(AppError::Credentials(format!(
                     "duplicate anthropic account label {:?}",
                     account.label
+                )));
+            }
+        }
+        if let Some(raw) = &self.anthropic.default_label {
+            if raw.chars().any(char::is_control) {
+                return Err(AppError::Other(
+                    "[anthropic] default_label must be a single line without control characters"
+                        .into(),
+                ));
+            }
+            if let Some(label) = self.anthropic.resolved_default_label()
+                && labels.contains(&label)
+            {
+                return Err(AppError::Other(format!(
+                    "[anthropic] default_label {label:?} collides with an [[anthropic.accounts]] label"
                 )));
             }
         }
@@ -3358,9 +3912,10 @@ impl Config {
                     .api_key
                     .as_deref()
                     .is_some_and(|key| !key.is_empty());
-                if !has_env && !has_inline {
+                let has_keychain = self.keychain_entry(id, Some(&account.label)).is_some();
+                if !has_env && !has_inline && !has_keychain {
                     return Err(AppError::Credentials(format!(
-                        "{slug} account {:?} must set api_key_env or api_key",
+                        "{slug} account {:?} must set api_key_env or api_key (or [keychain])",
                         account.label
                     )));
                 }
@@ -3376,6 +3931,9 @@ impl Config {
         let mut ids = HashSet::new();
         let mut short_names: HashSet<&str> =
             VendorId::all().iter().map(|v| v.short_name()).collect();
+        let mut group_accounts = HashSet::new();
+        let mut group_names: std::collections::HashMap<&str, &str> =
+            std::collections::HashMap::new();
         for (index, custom) in self.custom.iter().enumerate() {
             custom.validate(index)?;
             if !ids.insert(custom.id.as_str()) {
@@ -3391,10 +3949,51 @@ impl Config {
                     custom.short_name
                 )));
             }
+            if let (Some(group), Some(account)) =
+                (custom.group.as_deref(), custom.account.as_deref())
+            {
+                if !group_accounts.insert((group, account)) {
+                    return Err(AppError::Other(format!(
+                        "{}: duplicate account {:?} in custom group {:?}",
+                        custom.section_label(),
+                        account,
+                        group
+                    )));
+                }
+                if let Some(&existing_name) = group_names.get(group) {
+                    if existing_name != custom.name {
+                        return Err(AppError::Other(format!(
+                            "{}: group {:?} already uses display name {:?} (got {:?})",
+                            custom.section_label(),
+                            group,
+                            existing_name,
+                            custom.name
+                        )));
+                    }
+                } else {
+                    group_names.insert(group, custom.name.as_str());
+                }
+            }
+        }
+        for custom in &self.custom {
+            if custom.group.is_none() && group_names.contains_key(custom.id.as_str()) {
+                return Err(AppError::Other(format!(
+                    "{}: ungrouped id {:?} collides with custom group {:?}",
+                    custom.section_label(),
+                    custom.id,
+                    custom.id
+                )));
+            }
         }
         Ok(())
     }
 }
+
+/// The `[keychain]` reader, passed in so tests never touch a real Keychain.
+/// It takes a service name and returns the item's value, `Ok(None)` when no
+/// such item exists, or `Err` when the Keychain could not answer.
+/// Production uses [`crate::keychain::read_generic_password`].
+pub(crate) type KeychainLookup = dyn Fn(&str) -> Result<Option<String>>;
 
 #[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3813,6 +4412,26 @@ ide_language_server = false
         )
         .unwrap();
         assert!(!opted_out.antigravity.ide_language_server);
+    }
+
+    #[test]
+    fn antigravity_oauth_fallback_defaults_to_disabled() {
+        assert!(!Config::default().antigravity.oauth_fallback);
+        let bare: Config = toml::from_str(
+            "[antigravity]
+enabled = true
+",
+        )
+        .unwrap();
+        assert!(!bare.antigravity.oauth_fallback);
+        let opted_in: Config = toml::from_str(
+            "[antigravity]
+enabled = true
+oauth_fallback = true
+",
+        )
+        .unwrap();
+        assert!(opted_in.antigravity.oauth_fallback);
     }
 
     #[test]
@@ -4411,6 +5030,46 @@ enabled = false
     }
 
     #[test]
+    fn fireworks_requires_an_explicit_account_and_never_enables_itself() {
+        let vendor = VendorId::Fireworks;
+        let defaults = Config::default();
+        assert!(!defaults.is_enabled(vendor));
+        assert!(!vendor.auto_detectable());
+        assert_eq!(defaults.api_key_env_for(vendor), "FIREWORKS_API_KEY");
+        let config = Config::load_from(
+            write_toml("[fireworks]\nenabled = true\naccount_id = 'my-account'\napi_key_env = ''\napi_key = 'test-key'\n").path(),
+        ).unwrap();
+        assert!(config.is_enabled(vendor));
+        #[cfg(unix)]
+        assert!(config.has_inline_secrets());
+        assert_eq!(config.fireworks.account_id.as_deref(), Some("my-account"));
+        assert_eq!(
+            config.resolve_account_api_key_for(vendor, None).unwrap(),
+            "test-key"
+        );
+        let invalid = write_toml("[fireworks]\naccount_id = 'not/a-segment'\n");
+        assert!(Config::load_from(invalid.path()).is_err());
+    }
+
+    #[test]
+    fn martllm_is_opt_in_and_resolves_its_inline_key() {
+        let vendor = VendorId::MartLlm;
+        let defaults = Config::default();
+        assert!(!defaults.is_enabled(vendor));
+        assert_eq!(defaults.api_key_env_for(vendor), "MARTLLM_API_KEY");
+        let file =
+            write_toml("[martllm]\nenabled = true\napi_key_env = \"\"\napi_key = \"test-key\"\n");
+        let config = Config::load_from(file.path()).unwrap();
+        assert!(config.is_enabled(vendor));
+        #[cfg(unix)]
+        assert!(config.has_inline_secrets());
+        assert_eq!(
+            config.resolve_account_api_key_for(vendor, None).unwrap(),
+            "test-key"
+        );
+    }
+
+    #[test]
     fn lyceum_is_opt_in_and_uses_shared_api_key_account_resolution() {
         let defaults = LyceumConfig::default();
         assert!(!defaults.enabled);
@@ -4530,6 +5189,15 @@ api_key = "synthetic-account"
             Config::load_from(file.path()).is_err(),
             "an unknown layout must be rejected, not silently defaulted"
         );
+    }
+
+    #[test]
+    fn provider_status_is_on_unless_switched_off() {
+        assert!(Config::default().ui.provider_status());
+        let on = write_toml("[ui]\nprovider_status = true\n");
+        assert!(Config::load_from(on.path()).unwrap().ui.provider_status());
+        let off = write_toml("[ui]\nprovider_status = false\n");
+        assert!(!Config::load_from(off.path()).unwrap().ui.provider_status());
     }
 
     #[test]
@@ -5269,6 +5937,49 @@ api_key = "sk-ant-admin01-side"
     }
 
     #[test]
+    fn every_api_key_account_vendor_accepts_keychain_only_accounts() {
+        for vendor in Config::API_KEY_ACCOUNT_VENDORS {
+            let section = vendor.config_section();
+            let valid = write_toml(&format!(
+                "[{section}]\nenabled = true\n\
+                 [[{section}.accounts]]\nlabel = \"work\"\n\
+                 [keychain]\n\"{section}.work\" = \"WorkKey\"\n"
+            ));
+            let config = Config::load_from(valid.path()).unwrap();
+            let lookup = |service: &str| -> Result<Option<String>> {
+                assert_eq!(service, "WorkKey");
+                Ok(Some("kc-secret".into()))
+            };
+            let resolved = config
+                .resolve_account_api_key_for_with(vendor, Some("work"), Some(&lookup))
+                .unwrap();
+            assert_eq!(resolved, "kc-secret", "{vendor:?}");
+
+            // A default-slot Keychain entry must never satisfy a keyless named account.
+            let file = write_toml(&format!(
+                "[{section}]\nenabled = true\n\
+                 [[{section}.accounts]]\nlabel = \"work\"\n\
+                 [keychain]\n{section} = \"DefaultKey\"\n"
+            ));
+            let err = Config::load_from(file.path()).unwrap_err().to_string();
+            let has_msg = err.contains("must set api_key_env or api_key");
+            assert!(has_msg, "{err}");
+
+            // Having one Keychain-backed account must not mask another keyless account.
+            let file = write_toml(&format!(
+                "[{section}]\nenabled = true\n\
+                 [[{section}.accounts]]\nlabel = \"work\"\n\
+                 [[{section}.accounts]]\nlabel = \"personal\"\n\
+                 [keychain]\n\"{section}.work\" = \"WorkKey\"\n"
+            ));
+            let err = Config::load_from(file.path()).unwrap_err().to_string();
+            assert!(err.contains("\"personal\""), "{err}");
+            let has_msg = err.contains("must set api_key_env or api_key");
+            assert!(has_msg, "{err}");
+        }
+    }
+
+    #[test]
     fn named_api_key_accounts_resolve_their_own_key_and_never_the_default() {
         let mut config = Config::default();
         config.deepseek.api_key_env.clear();
@@ -5558,6 +6269,52 @@ api_key = "sk-ant-admin01-side"
         // A typo names the offending label and lists the known ones.
         let err = format!("{:?}", c.anthropic.account("missing").unwrap_err());
         assert!(err.contains("missing") && err.contains("work"), "{err}");
+    }
+
+    #[test]
+    fn default_label_rejects_control_characters_and_blank_is_unset() {
+        for bad in ["\\nhome", "ho\\tme", "a\\u001b[31mb"] {
+            let f = write_toml(&format!("[anthropic]\ndefault_label = \"{bad}\"\n"));
+            let err = Config::load_from(f.path()).unwrap_err().to_string();
+            assert!(err.contains("default_label"), "{bad:?}: {err}");
+        }
+        let f = write_toml("[anthropic]\ndefault_label = \"  home  \"\n");
+        let cfg = Config::load_from(f.path()).unwrap();
+        assert_eq!(
+            cfg.anthropic.resolved_default_label().as_deref(),
+            Some("home")
+        );
+        let f = write_toml("[anthropic]\ndefault_label = \"   \"\n");
+        let cfg = Config::load_from(f.path()).unwrap();
+        assert_eq!(cfg.anthropic.resolved_default_label(), None);
+    }
+
+    #[test]
+    fn default_label_colliding_with_a_named_account_is_rejected() {
+        let f = write_toml(
+            r#"
+            [anthropic]
+            default_label = "work"
+
+            [[anthropic.accounts]]
+            label = "work"
+            credentials_path = "/creds/work.json"
+            "#,
+        );
+        let err = Config::load_from(f.path()).unwrap_err().to_string();
+        assert!(err.contains("default_label \"work\" collides"), "{err}");
+        // Labels compare case-sensitively, as duplicate account labels do.
+        let f = write_toml(
+            r#"
+            [anthropic]
+            default_label = "Work"
+
+            [[anthropic.accounts]]
+            label = "work"
+            credentials_path = "/creds/work.json"
+            "#,
+        );
+        assert!(Config::load_from(f.path()).is_ok());
     }
 
     #[test]
@@ -6103,6 +6860,56 @@ api_key = "sk-ant-admin01-side"
         assert!(cfg.supergrok.config_path.is_none());
         assert!(!cfg.cursor.enabled && cfg.cursor.db_path.is_none());
         assert!(!cfg.kiro.enabled && cfg.kiro.db_path.is_none());
+    }
+
+    /// The Linux tray keeps its historical fixed path when the key is absent,
+    /// so an existing config starts placing the popover exactly as before.
+    #[test]
+    fn tray_hyprctl_binary_defaults_to_usr_bin() {
+        let file = write_toml("[tray]\n");
+        let config = Config::load_from(file.path()).unwrap();
+        assert_eq!(config.tray.hyprctl_binary, None);
+        assert_eq!(
+            config.tray.hyprctl_binary(),
+            PathBuf::from("/usr/bin/hyprctl")
+        );
+    }
+
+    /// `write_toml` keeps the fixture off the real config path; `~` is expanded
+    /// by the same seam as `grok_binary`, with no need to read this machine's
+    /// home directory to prove the literal prefix is gone.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn tray_hyprctl_binary_expands_tilde_and_refuses_empty() {
+        let file = write_toml("[tray]\nhyprctl_binary = \"~/bin/hyprctl\"\n");
+        let config = Config::load_from(file.path()).unwrap();
+        let path = config.tray.hyprctl_binary();
+        assert!(path.is_absolute(), "{path:?}");
+        assert_ne!(path, PathBuf::from("~/bin/hyprctl"));
+        assert_eq!(path.file_name().and_then(|p| p.to_str()), Some("hyprctl"));
+
+        let file = write_toml("[tray]\nhyprctl_binary = \"\"\n");
+        let error = Config::load_from(file.path()).unwrap_err().to_string();
+        assert!(
+            error.contains("[tray] hyprctl_binary must not be empty"),
+            "{error}"
+        );
+
+        for relative in ["hyprctl", "bin/hyprctl"] {
+            let file = write_toml(&format!("[tray]\nhyprctl_binary = \"{relative}\"\n"));
+            let error = Config::load_from(file.path()).unwrap_err().to_string();
+            assert!(
+                error.contains("[tray] hyprctl_binary must be an absolute path"),
+                "{relative}: {error}"
+            );
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn a_linux_tray_path_can_be_shared_with_other_platforms() {
+        let file = write_toml("[tray]\nhyprctl_binary = \"/usr/bin/hyprctl\"\n");
+        assert!(Config::load_from(file.path()).is_ok());
     }
 
     #[test]
@@ -7017,6 +7824,23 @@ enabled = true
     }
 
     #[test]
+    fn tray_width_is_unset_by_default_and_loads_whatever_is_set() {
+        assert_eq!(Config::default().tray.width, None);
+        let unset = Config::load_from(write_toml("[tray]\nrefresh_minutes = 5\n").path()).unwrap();
+        assert_eq!(unset.tray.width, None);
+        // Every value loads, 0 included: the tray, which knows the style and
+        // the screen, is what holds it to the limits. A width outside them
+        // must not be what makes the whole config an error.
+        for width in [0, 1, 350, 65535] {
+            let file = write_toml(&format!("[tray]\nwidth = {width}\n"));
+            assert_eq!(
+                Config::load_from(file.path()).unwrap().tray.width,
+                Some(width)
+            );
+        }
+    }
+
+    #[test]
     fn tray_refresh_minutes_defaults_to_five_and_parses() {
         let empty = Config::load_from(write_toml("[ui]\n").path()).unwrap();
         assert_eq!(empty.tray.refresh_minutes, None);
@@ -7395,7 +8219,10 @@ enabled = true
                 let path = path.clone();
                 std::thread::spawn(move || -> Result<()> {
                     for _ in 0..50 {
-                        edit_config_document(&path, |doc| {
+                        // Exercise serialization even if the hosted Windows
+                        // runner is slow to sync 50 successive writes. The
+                        // user-facing timeout is checked separately below.
+                        edit_config_document_within(&path, Duration::from_secs(30), |doc| {
                             let count = doc
                                 .get("counter")
                                 .and_then(|table| table.get("count"))
@@ -7548,5 +8375,557 @@ enabled = true
             before,
             "an unchanged document must not be rewritten"
         );
+    }
+    /// The `[keychain]` tier: last after env and inline, injected lookup —
+    /// never a real Keychain (the hermeticity invariant).
+    #[test]
+    fn keychain_tier_is_used_only_after_env_and_inline() {
+        let _g = env_guard();
+        let var = "AI_USAGEBAR_TEST_KEYCHAIN_ZAI";
+        unsafe { std::env::remove_var(var) };
+        let mut cfg = Config::default();
+        cfg.zai.api_key_env = var.to_string();
+        cfg.keychain.insert("zai".into(), "MyZaiKey".into());
+
+        let lookup = |service: &str| Ok((service == "MyZaiKey").then(|| "kc-key".to_string()));
+
+        // Neither env nor inline: the Keychain entry resolves.
+        assert_eq!(
+            cfg.resolve_account_api_key_for_with(VendorId::Zai, None, Some(&lookup))
+                .unwrap(),
+            "kc-key"
+        );
+
+        // Inline wins, and the Keychain is not read at all in that case.
+        let unreachable = |_: &str| -> Result<Option<String>> {
+            panic!("the Keychain must not be read when env or inline resolved")
+        };
+        cfg.zai.api_key = Some("inline-key".into());
+        assert_eq!(
+            cfg.resolve_account_api_key_for_with(VendorId::Zai, None, Some(&unreachable))
+                .unwrap(),
+            "inline-key"
+        );
+
+        // Env beats both.
+        unsafe { std::env::set_var(var, "env-key") };
+        assert_eq!(
+            cfg.resolve_account_api_key_for_with(VendorId::Zai, None, Some(&unreachable))
+                .unwrap(),
+            "env-key"
+        );
+        unsafe { std::env::remove_var(var) };
+    }
+
+    /// With no entry, or on a platform without a Keychain, the error text is
+    /// identical to what it was before the `[keychain]` table existed.
+    #[test]
+    fn keychain_tier_is_inert_without_an_entry_or_a_keychain() {
+        let _g = env_guard();
+        let var = "AI_USAGEBAR_TEST_KEYCHAIN_INERT";
+        unsafe { std::env::remove_var(var) };
+        let mut cfg = Config::default();
+        cfg.zai.api_key_env = var.to_string();
+        let expected = resolve_api_key("Zai", var, None).unwrap_err().to_string();
+        let unreachable = |_: &str| -> Result<Option<String>> {
+            panic!("no entry is declared, so nothing may be read")
+        };
+
+        let err = cfg
+            .resolve_account_api_key_for_with(VendorId::Zai, None, Some(&unreachable))
+            .unwrap_err();
+        assert_eq!(err.to_string(), expected);
+
+        // Declared, but off macOS (no lookup): still the historical error.
+        cfg.keychain.insert("zai".into(), "MyZaiKey".into());
+        let err = cfg
+            .resolve_account_api_key_for_with(VendorId::Zai, None, None)
+            .unwrap_err();
+        assert_eq!(err.to_string(), expected);
+    }
+
+    /// A declared entry never falls back to "export ZAI_API_KEY". A missing
+    /// item names the service and the command that creates it, and a locked
+    /// or denied Keychain returns the lookup's error.
+    #[test]
+    fn keychain_tier_failures_name_the_keychain_not_the_env_var() {
+        let _g = env_guard();
+        let var = "AI_USAGEBAR_TEST_KEYCHAIN_MISSING";
+        unsafe { std::env::remove_var(var) };
+        let mut cfg = Config::default();
+        cfg.zai.api_key_env = var.to_string();
+        cfg.keychain.insert("zai".into(), "MyZaiKey".into());
+
+        let err = cfg
+            .resolve_account_api_key_for_with(VendorId::Zai, None, Some(&|_| Ok(None)))
+            .unwrap_err();
+        assert!(matches!(err, AppError::Credentials(_)), "{err}");
+        let text = err.to_string();
+        assert!(text.contains("\"MyZaiKey\""), "{text}");
+        assert!(text.contains("security add-generic-password"), "{text}");
+        assert!(!text.contains(var), "{text}");
+
+        let err = cfg
+            .resolve_account_api_key_for_with(
+                VendorId::Zai,
+                None,
+                Some(&|_| Err(AppError::Credentials("Keychain is locked".into()))),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("Keychain is locked"), "{err}");
+    }
+
+    #[test]
+    fn keychain_named_account_gets_only_its_own_entry() {
+        let _g = env_guard();
+        let mut cfg = Config::default();
+        cfg.zai.accounts = vec![ApiKeyAccount {
+            label: "work".into(),
+            api_key_env: None,
+            api_key: None,
+            management_api_key_env: None,
+            monthly_limit: None,
+        }];
+        cfg.keychain.insert("zai".into(), "DefaultZaiKey".into());
+        cfg.keychain.insert("zai.work".into(), "WorkZaiKey".into());
+
+        // Its own entry, never the default account's (issues #14/#15 rule).
+        assert_eq!(
+            cfg.resolve_account_api_key_for_with(
+                VendorId::Zai,
+                Some("work"),
+                Some(&|s| Ok((s == "WorkZaiKey").then(|| "work-key".to_string())))
+            )
+            .unwrap(),
+            "work-key"
+        );
+
+        // Without its own entry, a named account errors — it must not fall
+        // through to the default account's Keychain key.
+        cfg.keychain.remove("zai.work");
+        let err = cfg
+            .resolve_account_api_key_for_with(
+                VendorId::Zai,
+                Some("work"),
+                Some(&|_| Ok(Some("default-key".to_string()))),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("account \"work\""), "{}", err);
+    }
+
+    #[test]
+    fn keychain_table_rejects_unknown_sections_and_labels() {
+        let mut cfg = Config::default();
+        cfg.keychain.insert("cursor".into(), "Svc".into());
+        let err = cfg.validate().unwrap_err();
+        assert!(err.to_string().contains("would never be read"), "{}", err);
+
+        let mut cfg = Config::default();
+        cfg.keychain.insert("zai.ghost".into(), "Svc".into());
+        let err = cfg.validate().unwrap_err();
+        assert!(err.to_string().contains("labeled \"ghost\""), "{}", err);
+
+        // These are the names the Add Key dialog refuses too.
+        for bad in ["  ", " Svc", "Svc\n", "S\u{1b}vc"] {
+            let mut cfg = Config::default();
+            cfg.keychain.insert("zai".into(), bad.into());
+            let err = cfg.validate().unwrap_err();
+            assert!(err.to_string().contains("service name"), "{}", err);
+        }
+
+        // A valid default entry and a valid named one both pass.
+        let mut cfg = Config::default();
+        cfg.zai.accounts = vec![ApiKeyAccount {
+            label: "work".into(),
+            api_key_env: Some("AI_USAGEBAR_TEST_KEYCHAIN_WORK".into()),
+            api_key: None,
+            management_api_key_env: None,
+            monthly_limit: None,
+        }];
+        cfg.keychain.insert("zai".into(), "Svc".into());
+        cfg.keychain.insert("zai.work".into(), "SvcWork".into());
+        cfg.validate().unwrap();
+    }
+
+    #[test]
+    fn custom_provider_group_and_account_validation() {
+        let make = |id: &str, short: &str, name: &str, group: Option<&str>, acct: Option<&str>| {
+            CustomProviderConfig {
+                id: id.into(),
+                name: name.into(),
+                short_name: short.into(),
+                group: group.map(str::to_owned),
+                account: acct.map(str::to_owned),
+                enabled: true,
+                url: "https://api.example.com/usage".into(),
+                api_key: Some("secret".into()),
+                metrics: vec![CustomMetricSpec {
+                    label: "Quota".into(),
+                    percent: Some("/pct".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }
+        };
+
+        let cfg_with = |custom: Vec<CustomProviderConfig>| Config {
+            custom,
+            ..Default::default()
+        };
+
+        // Valid grouped pair sharing a display name.
+        let cfg = cfg_with(vec![
+            make(
+                "gem_personal",
+                "gmp",
+                "Gemini",
+                Some("gemini"),
+                Some("personal"),
+            ),
+            make("gem_work", "gmw", "Gemini", Some("gemini"), Some("work")),
+        ]);
+        cfg.validate().unwrap();
+        assert_eq!(cfg.custom[0].report_id(), "custom:gemini@personal");
+        assert_eq!(cfg.custom[1].report_id(), "custom:gemini@work");
+
+        // Incomplete pair: group without account, and account without group.
+        assert!(
+            cfg_with(vec![make("g1", "gaa", "Gemini", Some("gemini"), None)])
+                .validate()
+                .is_err()
+        );
+        assert!(
+            cfg_with(vec![make("g1", "gab", "Gemini", None, Some("personal"))])
+                .validate()
+                .is_err()
+        );
+
+        // Duplicate (group, account).
+        assert!(
+            cfg_with(vec![
+                make("g1", "gac", "Gemini", Some("gemini"), Some("work")),
+                make("g2", "gad", "Gemini", Some("gemini"), Some("work")),
+            ])
+            .validate()
+            .is_err()
+        );
+
+        // Conflicting display names within the same group.
+        assert!(
+            cfg_with(vec![
+                make("g1", "gae", "Gemini", Some("gemini"), Some("personal")),
+                make("g2", "gaf", "Google Gemini", Some("gemini"), Some("work")),
+            ])
+            .validate()
+            .is_err()
+        );
+
+        // Invalid group slug or '@' in account.
+        assert!(
+            cfg_with(vec![make(
+                "g1",
+                "gag",
+                "Gemini",
+                Some("Bad Group"),
+                Some("work")
+            )])
+            .validate()
+            .is_err()
+        );
+        assert!(
+            cfg_with(vec![make(
+                "g1",
+                "gah",
+                "Gemini",
+                Some("gemini"),
+                Some("a@b")
+            )])
+            .validate()
+            .is_err()
+        );
+
+        // Ungrouped id colliding with a group slug.
+        assert!(
+            cfg_with(vec![
+                make("gemini", "gai", "Gemini Solo", None, None),
+                make("gem_work", "gaj", "Gemini", Some("gemini"), Some("work")),
+            ])
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn hidden_accounts_default_to_none_and_stay_out_of_a_serialized_config() {
+        let cfg: Config = toml::from_str("[ui]\nprimary = \"openai\"\n").unwrap();
+        assert!(cfg.ui.hidden_accounts.is_empty());
+        assert!(!cfg.ui.is_account_hidden("openai"));
+        assert!(
+            !toml::to_string(&cfg).unwrap().contains("hidden_accounts"),
+            "an unset list must not appear in a serialized config"
+        );
+    }
+
+    #[test]
+    fn is_account_hidden_matches_whole_ids_only() {
+        let cfg: Config = toml::from_str(
+            "[ui]\nhidden_accounts = [\"openai@personal\", \"custom:example@work\", \"not an id\"]\n",
+        )
+        .unwrap();
+        cfg.validate()
+            .expect("an id that names no account is not a config error");
+        assert!(cfg.ui.is_account_hidden("openai@personal"));
+        assert!(cfg.ui.is_account_hidden("custom:example@work"));
+        // Neither the provider nor a sibling account is caught by a prefix.
+        assert!(!cfg.ui.is_account_hidden("openai"));
+        assert!(!cfg.ui.is_account_hidden("openai@personal-2"));
+        assert!(!cfg.ui.is_account_hidden("custom:example"));
+    }
+
+    #[test]
+    fn set_hidden_accounts_edits_only_its_own_key() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        let original = "# keep comment\n[ui]\nprimary = \"openai\"\n\n[openai]\nenabled = true\n[[openai.accounts]]\nlabel = \"personal\"\ncodex_auth_path = \"/nonexistent/personal-auth.json\"\n";
+        std::fs::write(&path, original).unwrap();
+
+        edit_config_document(&path, |doc| {
+            set_hidden_accounts_in_doc(
+                doc,
+                &[
+                    ("openai@personal".to_string(), false),
+                    ("custom:example@work".to_string(), false),
+                    // Hiding twice lists the id once.
+                    ("openai@personal".to_string(), false),
+                ],
+            )
+        })
+        .unwrap();
+
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(
+            cfg.ui.hidden_accounts,
+            vec!["openai@personal", "custom:example@work"]
+        );
+        assert_eq!(cfg.openai.accounts.len(), 1, "the account block stays");
+
+        // Showing one keeps the other, in place.
+        edit_config_document(&path, |doc| {
+            set_hidden_accounts_in_doc(doc, &[("openai@personal".to_string(), true)])
+        })
+        .unwrap();
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(cfg.ui.hidden_accounts, vec!["custom:example@work"]);
+
+        // Showing the last one removes the key and nothing else.
+        edit_config_document(&path, |doc| {
+            set_hidden_accounts_in_doc(doc, &[("custom:example@work".to_string(), true)])
+        })
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn showing_an_account_in_a_config_without_ui_adds_no_section() {
+        let mut doc: toml_edit::DocumentMut = "[openai]\nenabled = true\n".parse().unwrap();
+        set_hidden_accounts_in_doc(&mut doc, &[("openai@personal".to_string(), true)]).unwrap();
+        assert_eq!(doc.to_string(), "[openai]\nenabled = true\n");
+    }
+    /// A list the user laid out by hand, one id per line with a note beside
+    /// each. A Settings save reaches the setter on every save, so "nothing to
+    /// change" has to mean "nothing written".
+    const HAND_FORMATTED_HIDDEN_ACCOUNTS: &str = "[ui]
+hidden_accounts = [
+    \"openai@personal\", # on holiday
+    # back next quarter
+    \"custom:example@work\", # until March
+] # reviewed monthly
+primary = \"openai\"
+";
+
+    fn hidden_accounts_after(source: &str, updates: &[(&str, bool)]) -> String {
+        let mut doc: toml_edit::DocumentMut = source.parse().unwrap();
+        let updates: Vec<(String, bool)> = updates
+            .iter()
+            .map(|(id, visible)| ((*id).to_string(), *visible))
+            .collect();
+        set_hidden_accounts_in_doc(&mut doc, &updates).unwrap();
+        doc.to_string()
+    }
+
+    #[test]
+    fn an_update_that_changes_nothing_leaves_the_document_as_it_was() {
+        let unchanged: [&[(&str, bool)]; 3] = [
+            // A save that touched no account row, and `settings apply`, which
+            // carries none.
+            &[],
+            // Hiding what is already hidden.
+            &[("openai@personal", false)],
+            // Showing what is not listed.
+            &[("openai@work", true)],
+        ];
+        for updates in unchanged {
+            assert_eq!(
+                hidden_accounts_after(HAND_FORMATTED_HIDDEN_ACCOUNTS, updates),
+                HAND_FORMATTED_HIDDEN_ACCOUNTS,
+                "{updates:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_list_the_user_wrote_is_not_removed() {
+        let explicit = "[ui]\nhidden_accounts = []\n";
+        assert_eq!(hidden_accounts_after(explicit, &[]), explicit);
+        assert_eq!(
+            hidden_accounts_after(explicit, &[("openai@work", true)]),
+            explicit
+        );
+        assert_eq!(
+            hidden_accounts_after(explicit, &[("openai@work", false)]),
+            "[ui]\nhidden_accounts = [\"openai@work\"]\n"
+        );
+    }
+
+    #[test]
+    fn hiding_one_more_account_keeps_the_layout_and_comments_of_the_others() {
+        assert_eq!(
+            hidden_accounts_after(HAND_FORMATTED_HIDDEN_ACCOUNTS, &[("openai@work", false)]),
+            "[ui]
+hidden_accounts = [
+    \"openai@personal\", # on holiday
+    # back next quarter
+    \"custom:example@work\", # until March
+    \"openai@work\",
+] # reviewed monthly
+primary = \"openai\"
+"
+        );
+        // A one-line list stays on one line.
+        assert_eq!(
+            hidden_accounts_after(
+                "[ui]\nhidden_accounts = [\"openai@personal\"] # note\n",
+                &[("openai@work", false)]
+            ),
+            "[ui]\nhidden_accounts = [\"openai@personal\", \"openai@work\"] # note\n"
+        );
+    }
+
+    #[test]
+    fn showing_an_account_takes_its_own_comment_and_leaves_its_neighbours() {
+        // The first of two: its note goes with it, the other keeps its own
+        // line, the comment above it and the note beside it.
+        assert_eq!(
+            hidden_accounts_after(HAND_FORMATTED_HIDDEN_ACCOUNTS, &[("openai@personal", true)]),
+            "[ui]
+hidden_accounts = [
+    # back next quarter
+    \"custom:example@work\", # until March
+] # reviewed monthly
+primary = \"openai\"
+"
+        );
+        // The last of two: the one before it keeps its note.
+        assert_eq!(
+            hidden_accounts_after(
+                HAND_FORMATTED_HIDDEN_ACCOUNTS,
+                &[("custom:example@work", true)]
+            ),
+            "[ui]
+hidden_accounts = [
+    \"openai@personal\", # on holiday
+] # reviewed monthly
+primary = \"openai\"
+"
+        );
+        // The middle of three on one line, and a repeated id.
+        assert_eq!(
+            hidden_accounts_after(
+                "[ui]\nhidden_accounts = [\"a@1\", \"b@2\", \"c@3\", \"b@2\"]\n",
+                &[("b@2", true)]
+            ),
+            "[ui]\nhidden_accounts = [\"a@1\", \"c@3\"]\n"
+        );
+        // Both: the key goes, the rest of the section stays.
+        assert_eq!(
+            hidden_accounts_after(
+                HAND_FORMATTED_HIDDEN_ACCOUNTS,
+                &[("openai@personal", true), ("custom:example@work", true)]
+            ),
+            "[ui]\nprimary = \"openai\"\n"
+        );
+    }
+
+    /// Without a comma after the last id, toml_edit keeps the text before the
+    /// closing bracket on that last item instead of on the array. The edits
+    /// have to find it there, or a new id lands after the line break and a
+    /// removal pulls the bracket up a line.
+    #[test]
+    fn a_list_without_a_trailing_comma_is_edited_in_place_too() {
+        let source = "[ui]
+hidden_accounts = [
+    \"openai@personal\", # on holiday
+    \"custom:example@work\" # until March
+]
+";
+        let one_more = "[ui]
+hidden_accounts = [
+    \"openai@personal\", # on holiday
+    \"custom:example@work\", # until March
+    \"openai@work\"
+]
+";
+        assert_eq!(
+            hidden_accounts_after(source, &[("openai@work", false)]),
+            one_more
+        );
+        assert_eq!(
+            hidden_accounts_after(one_more, &[("openai@work", true)]),
+            source
+        );
+        assert_eq!(
+            hidden_accounts_after(source, &[("custom:example@work", true)]),
+            "[ui]\nhidden_accounts = [\n    \"openai@personal\" # on holiday\n]\n"
+        );
+        assert_eq!(
+            hidden_accounts_after(source, &[("openai@personal", true)]),
+            "[ui]\nhidden_accounts = [\n    \"custom:example@work\" # until March\n]\n"
+        );
+        // No comments, and a one-line list padded with spaces.
+        assert_eq!(
+            hidden_accounts_after(
+                "[ui]\nhidden_accounts = [\n    \"a@1\",\n    \"b@2\"\n]\n",
+                &[("b@2", true)]
+            ),
+            "[ui]\nhidden_accounts = [\n    \"a@1\"\n]\n"
+        );
+        let padded = "[ui]\nhidden_accounts = [ \"a@1\", \"b@2\" ]\n";
+        assert_eq!(
+            hidden_accounts_after(padded, &[("c@3", false)]),
+            "[ui]\nhidden_accounts = [ \"a@1\", \"b@2\", \"c@3\" ]\n"
+        );
+        assert_eq!(
+            hidden_accounts_after(padded, &[("b@2", true)]),
+            "[ui]\nhidden_accounts = [ \"a@1\" ]\n"
+        );
+    }
+
+    #[test]
+    fn a_hidden_accounts_key_that_is_not_a_list_is_reported_not_overwritten() {
+        let source = "[ui]\nhidden_accounts = \"openai@personal\"\n";
+        let mut doc: toml_edit::DocumentMut = source.parse().unwrap();
+        // No update, no opinion: the config loader is what rejects the file.
+        set_hidden_accounts_in_doc(&mut doc, &[]).unwrap();
+        for visible in [false, true] {
+            let error =
+                set_hidden_accounts_in_doc(&mut doc, &[("openai@work".to_string(), visible)])
+                    .unwrap_err()
+                    .to_string();
+            assert!(
+                error.contains("[ui] hidden_accounts is string, expected an array"),
+                "{error}"
+            );
+        }
+        assert_eq!(doc.to_string(), source);
     }
 }

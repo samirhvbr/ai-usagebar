@@ -130,10 +130,23 @@ fn compact_source_label(tab: &TabId) -> &str {
     }
 }
 
+/// The account name a tab shows after its source: its own label for a named
+/// account, or `[anthropic] default_label` for the unnamed Claude account when
+/// that is set (display only; the tab's identity stays `account: None`).
+fn shown_account<'a>(tab: &'a TabId, default_label: Option<&'a str>) -> Option<&'a str> {
+    match (&tab.account, &tab.source) {
+        (Some(acct), _) => Some(acct),
+        (None, TabSource::Builtin(VendorId::Anthropic)) => default_label
+            .map(str::trim)
+            .filter(|label| !label.is_empty()),
+        (None, _) => None,
+    }
+}
+
 /// Tab label for the header/sidebar/detail title. A named account appends its
 /// label, e.g. `Claude · work` or `OpenRouter · personal`.
-fn tab_label(tab: &TabId) -> String {
-    let label = match &tab.account {
+fn tab_label(tab: &TabId, default_label: Option<&str>) -> String {
+    let label = match shown_account(tab, default_label) {
         Some(acct) => format!("{} · {}", source_label(tab), acct),
         None => source_label(tab).to_string(),
     };
@@ -141,12 +154,41 @@ fn tab_label(tab: &TabId) -> String {
 }
 
 /// Compact variant for the narrow top-nav strip.
-fn compact_tab_label(tab: &TabId) -> String {
-    let label = match &tab.account {
+fn compact_tab_label(tab: &TabId, default_label: Option<&str>) -> String {
+    let label = match shown_account(tab, default_label) {
         Some(acct) => format!("{} · {}", compact_source_label(tab), acct),
         None => compact_source_label(tab).to_string(),
     };
     crate::display::sanitize_untrusted_field(&label)
+}
+
+/// The colour the status page itself gives the flagged status: yellow for
+/// degraded performance, orange for a partial outage, red for a major outage,
+/// blue for maintenance.
+fn incident_fg(
+    app_theme: &crate::theme::Theme,
+    theme: &ratatui_bubbletea_theme::BubbleTheme,
+    incident: &crate::incident::IncidentBanner,
+) -> ratatui::style::Color {
+    match incident.severity.as_str() {
+        "major_outage" => theme.palette.error,
+        "partial_outage" => {
+            crate::tui::style::color(&app_theme.orange).unwrap_or(theme.palette.error)
+        }
+        "under_maintenance" => {
+            crate::tui::style::color(&app_theme.blue).unwrap_or(theme.palette.focused_border)
+        }
+        _ => theme.palette.warning,
+    }
+}
+
+/// `label` with the mark a provider carries while its status page flags
+/// something, so the signal does not rest on the colour alone.
+fn with_incident_mark(label: String, incident: Option<&crate::incident::IncidentBanner>) -> String {
+    match incident {
+        Some(_) => format!("{label} ▲"),
+        None => label,
+    }
 }
 
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
@@ -159,15 +201,13 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         "Overview".to_string()
     } else {
         app.active_tab_id()
-            .map(tab_label)
+            .map(|tab| tab_label(tab, app.anthropic_default_label.as_deref()))
             .unwrap_or_else(|| "no vendor".to_string())
     };
     let line = Line::from(vec![
-        theme.accent("  Usage dashboard"),
+        theme.accent(format!(" {active}")),
         theme.muted(" · "),
         theme.span(format!("{} tabs", app.tabs_meta.len())),
-        theme.muted(" · "),
-        theme.span(format!("active {active}")),
         theme.muted(" · "),
         theme.muted(header_refresh_text(app)),
     ]);
@@ -236,38 +276,57 @@ fn draw_sidebar(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(block, area);
 
     // The Overview is the virtual first entry, before the per-vendor tabs.
-    let mut items = vec![ListItem::new("Overview").description("all vendors")];
-    items.extend(app.tabs_meta.iter().enumerate().map(|(index, tab)| {
-        ListItem::new(tab_label(tab)).description(tab_status(
-            app.tabs.get(index),
-            app.tab_is_refreshing(index),
-        ))
-    }));
+    let selected = if app.overview { 0 } else { app.active + 1 };
+    let start = (selected + 1).saturating_sub(usize::from(inner.height));
+    let mut items = Vec::new();
+    let mut hits = Vec::new();
+    let mut incident_rows = Vec::new();
+    for (row, entry) in (0..=app.tabs_meta.len())
+        .skip(start)
+        .take(usize::from(inner.height))
+        .enumerate()
+    {
+        let y = inner.y + row as u16;
+        let (item, target) = if entry == 0 {
+            (
+                ListItem::new("Overview").description("all vendors"),
+                NavTarget::Overview,
+            )
+        } else {
+            let index = entry - 1;
+            let incident = app.tab_incident(index);
+            let label = with_incident_mark(
+                tab_label(
+                    &app.tabs_meta[index],
+                    app.anthropic_default_label.as_deref(),
+                ),
+                incident,
+            );
+            if let Some(incident) = incident {
+                let columns =
+                    (crate::display::text_width(&label) + 2).min(usize::from(inner.width));
+                incident_rows.push((y, columns as u16, incident_fg(&app.theme, &theme, incident)));
+            }
+            (
+                ListItem::new(label).description(tab_status(
+                    app.tabs.get(index),
+                    app.tab_is_refreshing(index),
+                )),
+                NavTarget::Tab(index),
+            )
+        };
+        items.push(item);
+        hits.push((target, Rect::new(inner.x, y, inner.width, 1)));
+    }
     let mut list = SelectList::new(items).theme(theme);
-    list.select(Some(if app.overview { 0 } else { app.active + 1 }));
+    list.select(Some(selected.saturating_sub(start)));
     f.render_widget(&list, inner);
 
-    // Each list row is exactly one line; the Overview is row 0, tab i is
-    // row i+1. SelectList truncates to inner.height without scrolling, so
-    // only the rows the panel renders get a click target — the rest would
-    // cover the border and the footer below.
-    let bottom = inner.y.saturating_add(inner.height);
-    let mut hits: Vec<(NavTarget, ratatui::layout::Rect)> = Vec::new();
-    if inner.y < bottom {
-        hits.push((
-            NavTarget::Overview,
-            ratatui::layout::Rect::new(inner.x, inner.y, inner.width, 1),
-        ));
-    }
-    for (index, _) in app.tabs_meta.iter().enumerate() {
-        let y = inner.y + 1 + index as u16;
-        if y >= bottom {
-            break;
+    let buffer = f.buffer_mut();
+    for (y, columns, fg) in incident_rows {
+        for x in inner.x..inner.x + columns {
+            buffer[(x, y)].set_fg(fg);
         }
-        hits.push((
-            NavTarget::Tab(index),
-            ratatui::layout::Rect::new(inner.x, y, inner.width, 1),
-        ));
     }
     app.hit.borrow_mut().nav_entries = hits;
 }
@@ -282,41 +341,80 @@ fn draw_top_nav(f: &mut Frame, app: &App, area: Rect) {
 
     // Entry list drives both the rendered spans and the mouse hit rects, so a
     // label/order change can never desync the two.
-    let mut entries: Vec<(NavTarget, String, bool)> =
-        vec![(NavTarget::Overview, "Overview".to_string(), app.overview)];
+    let mut entries: Vec<(
+        NavTarget,
+        String,
+        bool,
+        Option<&crate::incident::IncidentBanner>,
+    )> = vec![(
+        NavTarget::Overview,
+        "Overview".to_string(),
+        app.overview,
+        None,
+    )];
     for (index, tab) in app.tabs_meta.iter().enumerate() {
         let selected = !app.overview && index == app.active;
-        entries.push((NavTarget::Tab(index), compact_tab_label(tab), selected));
+        let inc = app.tab_incident(index);
+        entries.push((
+            NavTarget::Tab(index),
+            with_incident_mark(
+                compact_tab_label(tab, app.anthropic_default_label.as_deref()),
+                inc,
+            ),
+            selected,
+            inc,
+        ));
     }
 
+    // Keep the active entry visible when the strip cannot fit every provider.
+    let selected = entries.iter().position(|entry| entry.2).unwrap_or(0);
+    let available = usize::from(inner.width.saturating_sub(1));
+    let mut width = crate::display::text_width(&entries[selected].1) + 2;
+    let mut start = selected;
+    while start > 0 {
+        let previous = crate::display::text_width(&entries[start - 1].1) + 4;
+        if width + previous > available {
+            break;
+        }
+        width += previous;
+        start -= 1;
+    }
     let mut spans = vec![theme.muted(" ")];
     let mut hits: Vec<(NavTarget, ratatui::layout::Rect)> = Vec::new();
-    let mut x = inner.x + 1; // after the leading muted space
+    let mut x = inner.x.saturating_add(1); // after the leading muted space
     let mut first = true;
-    for (target, label, selected) in entries {
+    for (target, label, selected, inc) in entries.into_iter().skip(start) {
         // Column width, not character count: a CJK glyph is two cells and a
         // combining mark is zero, so a char count misplaces every later rect.
-        let label_w = crate::display::text_width(&label) as u16;
+        let entry_width = crate::display::text_width(&label).saturating_add(2);
         if !first {
             spans.push(theme.muted("  "));
-            x += 2;
+            x = x.saturating_add(2);
         }
+        if x >= inner.right() || inner.height == 0 {
+            break;
+        }
+        let visible_width = entry_width.min(usize::from(inner.right() - x)) as u16;
         let marker = if selected {
             theme.symbols.selected
         } else {
             theme.symbols.bullet
         };
         let marker_style = if selected { theme.accent } else { theme.muted };
-        let label_style = if selected { theme.selected } else { theme.text };
+        let base_style = if selected { theme.selected } else { theme.text };
+        let label_style = match inc {
+            Some(incident) => base_style.fg(incident_fg(&app.theme, &theme, incident)),
+            None => base_style,
+        };
         spans.push(Span::styled(marker, marker_style));
         spans.push(theme.span(" "));
         spans.push(Span::styled(label, label_style));
         // Marker + gap + label is the clickable region (symbols are one cell).
         hits.push((
             target,
-            ratatui::layout::Rect::new(x, inner.y, label_w + 2, inner.height),
+            ratatui::layout::Rect::new(x, inner.y, visible_width, inner.height),
         ));
-        x += label_w + 2;
+        x += visible_width;
         first = false;
     }
     f.render_widget(Paragraph::new(Line::from(spans)), inner);
@@ -331,7 +429,11 @@ fn draw_detail(f: &mut Frame, app: &App, area: Rect) {
         app.active_tab_id()
             .map(|tab| {
                 let refreshing = if app.is_refreshing(tab) { " ↻" } else { "" };
-                format!(" {}{refreshing} ", tab_label(tab))
+                let label = with_incident_mark(
+                    tab_label(tab, app.anthropic_default_label.as_deref()),
+                    app.tab_incident(app.active),
+                );
+                format!(" {label}{refreshing} ")
             })
             .unwrap_or_else(|| " details ".to_string())
     };
@@ -339,7 +441,9 @@ fn draw_detail(f: &mut Frame, app: &App, area: Rect) {
     let inner = block.inner(area);
     f.render_widget(block, area);
 
-    if app.overview {
+    // With no tab at all there is no detail to draw either; the Overview is
+    // the view that says why and where to fix it.
+    if app.overview || app.tabs_meta.is_empty() {
         draw_overview(f, app, inner);
         return;
     }
@@ -347,8 +451,29 @@ fn draw_detail(f: &mut Frame, app: &App, area: Rect) {
     let Some(tab) = app.tabs.get(app.active) else {
         return;
     };
+    let body_area = if let Some(inc) = app.tab_incident(app.active)
+        && inner.height >= 3
+    {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(2), Constraint::Min(1)])
+            .split(inner);
+        let fg = incident_fg(&app.theme, &theme, inc);
+        // The status page's own words: sanitized here, where they are drawn,
+        // whoever built the banner.
+        let title = crate::display::sanitize_untrusted_line(&inc.title);
+        let url = crate::display::sanitize_untrusted_line(&inc.url);
+        let banner = Line::from(vec![
+            Span::styled(format!("  ▲ Incident: {title}"), Style::default().fg(fg)),
+            theme.muted(format!(" ({url})")),
+        ]);
+        f.render_widget(Paragraph::new(banner), chunks[0]);
+        chunks[1]
+    } else {
+        inner
+    };
     let sections = panels::sections_for(tab, chrono::Utc::now(), 5);
-    panels::render(f, inner, &app.theme, &sections);
+    panels::render(f, body_area, &app.theme, &sections);
 }
 
 /// Render the Overview: one compact row per configured vendor — its name, a
@@ -360,27 +485,52 @@ fn draw_overview(f: &mut Frame, app: &App, area: Rect) {
     let theme = bubble_theme(&app.theme);
     let idxs = app.overview_tabs();
     if idxs.is_empty() {
-        f.render_widget(
-            Paragraph::new(Line::from(theme.muted("  No vendors to summarize."))),
-            area,
-        );
+        // No tab at all is every provider turned off (a config edited while
+        // the TUI runs) or every account named in `[ui] hidden_accounts`. The
+        // line holds for both, and Settings is where either is turned on
+        // again; no tab *listed* is `overview_vendors` naming none of them.
+        let message = if app.tabs_meta.is_empty() {
+            "  Nothing to show. Press s to turn a provider or account on in Settings."
+        } else {
+            "  No vendors to summarize."
+        };
+        f.render_widget(Paragraph::new(Line::from(theme.muted(message))), area);
         return;
     }
+    const EXTRA_TOTALS_LABEL: &str = "Claude extra";
+    let totals = panels::extra_usage_totals(idxs.iter().filter_map(|&i| match app.tabs.get(i) {
+        Some(TabState::Ready(ready)) => Some(&ready.snapshot),
+        _ => None,
+    }));
     // Left-align the metric columns by padding the vendor-name column to the
     // widest name (bounded so one long account label can't blow out the layout).
     let name_w = idxs
         .iter()
-        .map(|&i| crate::display::text_width(&tab_label(&app.tabs_meta[i])))
+        .map(|&i| {
+            crate::display::text_width(&with_incident_mark(
+                tab_label(&app.tabs_meta[i], app.anthropic_default_label.as_deref()),
+                app.tab_incident(i),
+            ))
+        })
+        .chain((!totals.is_empty()).then(|| crate::display::text_width(EXTRA_TOTALS_LABEL)))
         .max()
         .unwrap_or(6)
-        .clamp(6, 22);
+        .clamp(6, 24);
 
     let mut lines: Vec<Line> = Vec::new();
     for &i in &idxs {
-        let name = tab_label(&app.tabs_meta[i]);
+        let inc = app.tab_incident(i);
+        let name = with_incident_mark(
+            tab_label(&app.tabs_meta[i], app.anthropic_default_label.as_deref()),
+            inc,
+        );
         let pad = name_w.saturating_sub(crate::display::text_width(&name));
+        let name_style = match inc {
+            Some(incident) => theme.text.fg(incident_fg(&app.theme, &theme, incident)),
+            None => theme.text,
+        };
         let mut spans = vec![
-            Span::styled(name, theme.text),
+            Span::styled(name, name_style),
             theme.span(" ".repeat(pad + 2)),
         ];
         match app.tabs.get(i) {
@@ -432,6 +582,21 @@ fn draw_overview(f: &mut Frame, app: &App, area: Rect) {
         }
         lines.push(Line::from(spans));
         lines.push(Line::from(""));
+    }
+    if !totals.is_empty() {
+        let pad = name_w.saturating_sub(crate::display::text_width(EXTRA_TOTALS_LABEL));
+        let mut spans = vec![
+            Span::styled(EXTRA_TOTALS_LABEL, theme.text),
+            theme.span(" ".repeat(pad + 2)),
+        ];
+        for (j, (text, sev)) in totals.iter().enumerate() {
+            if j > 0 {
+                spans.push(theme.span("  "));
+            }
+            let color = severity_color(&app.theme, &theme, *sev);
+            spans.push(Span::styled(text.clone(), Style::default().fg(color)));
+        }
+        lines.push(Line::from(spans));
     }
     f.render_widget(Paragraph::new(lines), area);
 }
@@ -588,6 +753,7 @@ mod tests {
                     dirty: false,
                 })
                 .collect(),
+            accounts: Vec::new(),
             notify_enabled: true,
             notify_enabled_dirty: false,
             notify_threshold: KeyInput::from_config(Some("97")),
@@ -725,6 +891,37 @@ mod tests {
         assert!(enabled.contains("context"));
     }
 
+    /// With every account in `[ui] hidden_accounts`, or every provider
+    /// turned off while the TUI runs, there is no tab. The TUI must still
+    /// draw, and say where they are turned on again in words that hold for
+    /// both causes, whether it was on the Overview or on a vendor tab.
+    #[test]
+    fn an_empty_tab_list_points_at_settings_instead_of_drawing_nothing() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        for overview in [true, false] {
+            let mut app = App::with_theme(Vec::new(), Theme::default());
+            app.overview = overview;
+            let mut terminal = Terminal::new(TestBackend::new(160, 24)).unwrap();
+            terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+            let screen = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<Vec<_>>()
+                .concat();
+            assert!(
+                screen.contains(
+                    "Nothing to show. Press s to turn a provider or account on in Settings."
+                ),
+                "overview = {overview}: {screen}"
+            );
+        }
+    }
+
     /// Renders `draw_main` alone (no header/footer) into `width x height` and
     /// returns it as one string per row, so a test can inspect which titled
     /// blocks landed on which row — that's what tells a horizontal sidebar
@@ -853,6 +1050,29 @@ mod tests {
     }
 
     #[test]
+    fn compact_navigation_keeps_the_active_provider_visible_and_clickable() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut app = app_with(vec![TabState::Loading, TabState::Loading]);
+        app.overview = false;
+        app.active = 1;
+        for (width, height) in [(100, 8), (16, 12)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+            let hit = app.hit.borrow();
+            let (target, rect) = hit.nav_entries.last().unwrap();
+            assert_eq!(*target, NavTarget::Tab(1));
+            assert!(rect.right() < width);
+            assert!(rect.bottom() < height);
+            assert!(
+                (rect.x..rect.right())
+                    .any(|x| terminal.backend().buffer()[(x, rect.y)].symbol() == "O")
+            );
+        }
+    }
+
+    #[test]
     fn top_nav_records_hit_rects_in_entry_order() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
@@ -900,7 +1120,7 @@ mod tests {
 
         let hit = app.hit.borrow();
         let tab = &hit.nav_entries[1];
-        let label = compact_tab_label(&app.tabs_meta[0]);
+        let label = compact_tab_label(&app.tabs_meta[0], app.anthropic_default_label.as_deref());
         assert_eq!(tab.0, NavTarget::Tab(0));
         // Marker (1) + gap (1) + label columns == clickable width.
         assert_eq!(tab.1.width, crate::display::text_width(&label) as u16 + 2);
@@ -939,7 +1159,7 @@ mod tests {
 
         let hit = app.hit.borrow();
         let tab = &hit.nav_entries[1];
-        let label = compact_tab_label(&app.tabs_meta[0]);
+        let label = compact_tab_label(&app.tabs_meta[0], app.anthropic_default_label.as_deref());
         assert_eq!(tab.0, NavTarget::Tab(0));
         assert_eq!(tab.1.width, crate::display::text_width(&label) as u16 + 2);
         // Column-aware width (1) means the rect ends exactly at the label, not
@@ -980,10 +1200,11 @@ mod tests {
 
         let mut app = app_with(vec![TabState::Loading, TabState::Loading]);
         app.settings = Some(settings_state());
-        // Tall enough that the whole body (keys + provider switches +
-        // notifications + save) fits inside the 88%-height modal. Every new
-        // key provider lengthens it, so this grows with the list.
-        let mut terminal = Terminal::new(TestBackend::new(160, 80)).unwrap();
+        // Reserve two lines per provider/key plus room for section headings
+        // and footer controls. The short-terminal test covers clipped rows.
+        let rows = crate::tui::settings::KEY_VENDORS.len() + crate::vendor::VendorId::all().len();
+        let height = u16::try_from(rows * 2 + 20).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(160, height)).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
 
         let hit = app.hit.borrow();
@@ -1022,6 +1243,59 @@ mod tests {
                 .any(|(row, _)| matches!(row, SettingsRow::Focus(SFocus::Save)))
         );
         // All recorded hit rects must stay within the terminal height
+        for (_, rect) in &hit.settings_rows {
+            assert!(rect.y + rect.height <= 12);
+        }
+    }
+
+    /// The account rows (`[ui] hidden_accounts`) sit below every provider
+    /// row. On a terminal too short to reach them none may be recorded as a
+    /// click target; scrolled into view by focus, they are, inside the frame.
+    #[test]
+    fn settings_draw_clamps_account_hit_rects_on_short_terminals() {
+        use crate::tui::settings::{AccountSwitch, Focus as SFocus, SettingsRow};
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let is_account = |row: &SettingsRow| {
+            matches!(
+                row,
+                SettingsRow::Focus(SFocus::Account(_))
+                    | SettingsRow::Switch(SFocus::Account(_), _, _)
+            )
+        };
+        let mut app = app_with(vec![TabState::Loading, TabState::Loading]);
+        let mut state = settings_state(); // focus: Primary, the first line
+        state.accounts = ["Codex · work", "Codex · personal"]
+            .iter()
+            .map(|label| AccountSwitch {
+                id: format!("openai@{label}"),
+                label: (*label).to_string(),
+                enabled: true,
+                dirty: false,
+            })
+            .collect();
+        app.settings = Some(state);
+        let mut terminal = Terminal::new(TestBackend::new(160, 12)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        assert!(
+            !app.hit
+                .borrow()
+                .settings_rows
+                .iter()
+                .any(|(row, _)| is_account(row)),
+            "an account row that is not on screen must not be clickable"
+        );
+
+        app.settings.as_mut().unwrap().focus = SFocus::Account(1);
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let hit = app.hit.borrow();
+        assert!(
+            hit.settings_rows
+                .iter()
+                .any(|(row, _)| matches!(row, SettingsRow::Switch(SFocus::Account(1), _, _))),
+            "the focused account row is scrolled into view and clickable"
+        );
         for (_, rect) in &hit.settings_rows {
             assert!(rect.y + rect.height <= 12);
         }
@@ -1073,5 +1347,109 @@ mod tests {
             })
             .count();
         assert_eq!(toggles, 1, "exactly one frame's toggle link recorded");
+    }
+
+    #[test]
+    fn incident_indicator_colors_provider_name_and_renders_accessible_badge() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut app = app_with(vec![TabState::Loading, TabState::Loading]);
+        let tab = app.tabs_meta[0].clone();
+        app.set_incident(
+            0,
+            &tab,
+            Some(crate::incident::IncidentBanner {
+                severity: "major_outage".into(),
+                title: "Claude API outage".into(),
+                url: "https://status.claude.com/".into(),
+            }),
+        );
+
+        // Detail view shows ▲ in title and the Incident banner line.
+        app.overview = false;
+        app.active = 0;
+        let detail_text = body_text(&mut app);
+        assert!(detail_text.contains("Claude ▲"), "{detail_text}");
+        assert!(
+            detail_text.contains("▲ Incident: Claude API outage"),
+            "{detail_text}"
+        );
+
+        // Overview shows ▲ next to the provider name and colors it with error palette.
+        app.overview = true;
+        let mut terminal = Terminal::new(TestBackend::new(160, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let btheme = bubble_theme(&app.theme);
+        let mut found_colored_claude = false;
+        for y in 0..24 {
+            let row_str: String = (0..160).map(|x| buffer[(x, y)].symbol()).collect();
+            if row_str.contains("Claude ▲") {
+                for x in 0..160 {
+                    if buffer[(x, y)].symbol() == "▲" && buffer[(x, y)].fg == btheme.palette.error
+                    {
+                        found_colored_claude = true;
+                    }
+                }
+            }
+        }
+        assert!(
+            found_colored_claude,
+            "incident badge and provider name must be colored with incident fg"
+        );
+    }
+}
+
+#[cfg(test)]
+mod default_label_tests {
+    use super::*;
+
+    #[test]
+    fn default_label_names_only_the_unnamed_claude_tab() {
+        let default = TabId::vendor(VendorId::Anthropic);
+        assert_eq!(tab_label(&default, Some("home")), "Claude · home");
+        assert_eq!(compact_tab_label(&default, Some("home")), "Claude · home");
+        assert_eq!(tab_label(&default, None), "Claude");
+        assert_eq!(tab_label(&default, Some("   ")), "Claude");
+        // A named account keeps its own label, whatever the default is set to.
+        let named = TabId::account("work");
+        assert_eq!(tab_label(&named, Some("home")), "Claude · work");
+    }
+
+    #[test]
+    fn default_label_parses_from_the_anthropic_section() {
+        let config: crate::config::Config =
+            toml::from_str("[anthropic]\ndefault_label = \"home\"\n").unwrap();
+        assert_eq!(config.anthropic.default_label.as_deref(), Some("home"));
+        let unset: crate::config::Config = toml::from_str("[anthropic]\n").unwrap();
+        assert_eq!(unset.anthropic.default_label, None);
+    }
+
+    #[test]
+    fn default_label_leaves_other_vendors_unnamed_tabs_alone() {
+        for vendor in [VendorId::Cursor, VendorId::Openai, VendorId::Openrouter] {
+            let tab = TabId::vendor(vendor);
+            assert_eq!(
+                tab_label(&tab, Some("home")),
+                tab_label(&tab, None),
+                "{vendor:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn default_label_is_one_line_in_the_tab() {
+        let default = TabId::vendor(VendorId::Anthropic);
+        let config: crate::config::Config =
+            toml::from_str("[anthropic]\ndefault_label = \" home \"\n").unwrap();
+        let label = config.anthropic.resolved_default_label();
+        assert_eq!(tab_label(&default, label.as_deref()), "Claude · home");
+        let built = crate::config::AnthropicConfig {
+            default_label: Some("ho\nme".into()),
+            ..Default::default()
+        };
+        let label = built.resolved_default_label().unwrap();
+        assert!(!label.contains('\n'), "{label:?}");
     }
 }

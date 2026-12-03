@@ -4,7 +4,7 @@ set -euo pipefail
 WIDGET_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
-mkdir -p "$STAGE/cache"
+mkdir -p "$STAGE/cache" "$STAGE/home"
 
 "$WIDGET_DIR/run-model-tests.sh"
 python3 -m unittest discover -s "$WIDGET_DIR" -p 'test_build.py'
@@ -15,7 +15,8 @@ swiftc -module-cache-path "$STAGE/cache" -O -parse-as-library \
   "$WIDGET_DIR/../ai-usagebar-menubar.swift" \
   "$WIDGET_DIR/WidgetSnapshot.swift" "$WIDGET_DIR/WidgetPublisher.swift" \
   "$WIDGET_DIR/WidgetPublisherTests.swift" -o "$STAGE/widget-publisher-tests"
-"$STAGE/widget-publisher-tests"
+env -i PATH="$PATH" CFFIXED_USER_HOME="$STAGE/home" TMPDIR="$STAGE" \
+  "$STAGE/widget-publisher-tests"
 
 swiftc -module-cache-path "$STAGE/cache" -O -parse-as-library \
   -target "$(uname -m)-apple-macosx14.0" \

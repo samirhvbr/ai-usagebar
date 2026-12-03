@@ -4,6 +4,8 @@ import {
   accountSwitchFor,
   desktopPreparation,
   formatDuration,
+  groupDisplayName,
+  incidentTone,
   nextUpdateLabel,
   parseHostPayload,
   providerState,
@@ -70,6 +72,7 @@ import {
   metricCount,
   sendCommand,
   resolvedTheme,
+  themeCommand,
   emptyPayload,
   pace,
   paceText,
@@ -239,6 +242,39 @@ assert.equal(parseHostPayload({ accent: { light: '#112233', dark: 'bad' } }).acc
 assert.equal(parseHostPayload({ accent: { light: '#112233' } }).accent, null);
 assert.equal(parseHostPayload({ accent: ['#112233', '#445566'] }).accent, null);
 assert.equal(emptyPayload('').accent, null);
+{
+  const appearance = {
+    mode: 'light',
+    rounding: 6,
+    colors: { background: '#AABBCC', dark_foreground: '#112233', unsupported: '#abcdef' },
+  };
+  const parsed = parseHostPayload(JSON.stringify({ os: 'linux', desktop: 'omarchy', omarchy: appearance }));
+  assert.equal(parsed.os, 'linux');
+  assert.equal(parsed.desktop, 'omarchy');
+  assert.deepEqual(parsed.omarchy, {
+    mode: 'light', rounding: 6,
+    colors: { background: '#aabbcc', dark_foreground: '#112233' },
+  });
+  assert.deepEqual(
+    parseHostPayload({ omarchy: { mode: 'dark', rounding: 0, colors: {} } }).omarchy,
+    { mode: 'dark', rounding: 0, colors: {} },
+  );
+  assert.equal(parseHostPayload({ omarchy: { ...appearance, rounding: 40 } }).omarchy.rounding, 40);
+  for (const desktop of ['Omarchy', ' omarchy', 'linux', ['omarchy'], null]) {
+    assert.equal(parseHostPayload({ desktop }).desktop, '');
+  }
+  for (const invalid of [
+    null, [], {}, 'omarchy', { ...appearance, mode: 'system' },
+    { ...appearance, colors: [] }, { ...appearance, colors: new Date(0) },
+    ...['#abc', '123456', '#123456\n', '#11223344', '#12345z', ['#112233']]
+      .map((background) => ({ ...appearance, colors: { background } })),
+    ...[-1, 41, 2.5, '6'].map((rounding) => ({ ...appearance, rounding })),
+  ]) {
+    assert.equal(parseHostPayload({ omarchy: invalid }).omarchy, null, JSON.stringify(invalid));
+  }
+  assert.equal(emptyPayload('').desktop, '');
+  assert.equal(emptyPayload('').omarchy, null);
+}
 assert.equal(Object.hasOwn(emptyPayload(''), 'menuBarShowAll'), false);
 assert.equal(Object.hasOwn(emptyPayload(''), 'menuBarHideValue'), false);
 assert.equal(Object.hasOwn(emptyPayload(''), 'menuBarNames'), false);
@@ -871,6 +907,7 @@ assert.equal(resetAlternate(badStampRow, 'exact', resetNow, utc), '');
   assert.equal(full.updates, 'auto');
   assert.deepEqual(full.update, {
     error: '',
+    homebrew: false,
     installable: false,
     state: 'downloading',
     url: 'https://github.com/akitaonrails/ai-usagebar/releases/tag/v1.12.0',
@@ -1186,6 +1223,9 @@ assert.equal(resetAlternate(badStampRow, 'exact', resetNow, utc), '');
   assert.equal(updateAction(withUpdate('failed').update, repo).cmd, 'install-update');
   assert.equal(updateMessage(withUpdate('available', { installable: true }).update), 'AI Usage v1.11.0 is ready to install.');
   assert.match(updateMessage(withUpdate('available').update), /release page/);
+  const caskUpdate = withUpdate('available', { homebrew: true }).update;
+  assert.equal(updateAction(caskUpdate, repo).cmd, 'open-url');
+  assert.equal(updateMessage(caskUpdate), 'brew upgrade --cask ai-usagebar');
   assert.equal(updateMessage(withUpdate('failed', { error: 'offline' }).update), "Couldn't update: offline");
   assert.equal(updateMessage(withUpdate('failed', { error: 'HTTP 503', version: '' }).update), "Couldn't check: HTTP 503");
   assert.equal(updateMessage(null), '');
@@ -1816,6 +1856,28 @@ assert.equal(resolvedTheme('light'), 'light');
 // without a window, "system" resolves to light
 assert.equal(resolvedTheme('system'), 'light');
 
+// --- themeCommand ---------------------------------------------
+// The macOS host pins the window's appearance to `theme`, and WKWebView reads
+// prefers-color-scheme from that window. Once pinned, "system" resolved to the
+// pin forever, so System must say so and let the host unpin.
+{
+  let received;
+  globalThis.window = {
+    matchMedia: () => ({ matches: true }),
+    ipc: { postMessage: (json) => { received = JSON.parse(json); } },
+  };
+  try {
+    assert.deepEqual(themeCommand('light'), { theme: 'light', system: false });
+    assert.deepEqual(themeCommand('dark'), { theme: 'dark', system: false });
+    assert.deepEqual(themeCommand('system'), { theme: 'dark', system: true });
+    assert.deepEqual(themeCommand('bogus'), { theme: 'dark', system: true });
+    sendCommand('resize', { ...themeCommand('system'), style: 'classic' });
+    assert.deepEqual(received, { cmd: 'resize', theme: 'dark', system: true, style: 'classic' });
+  } finally {
+    delete globalThis.window;
+  }
+}
+
 {
   const layout = emptyLayout();
   assert.equal(layout.stripStyle, 'bars');
@@ -1900,6 +1962,40 @@ assert.equal(resolvedTheme('system'), 'light');
   // The menu bar follows the Used/Left reading, so the strip message carries it.
   assert.equal(stripCommand({ ...seeded, showAs: 'used' }, cards).show_as, 'used');
   assert.equal(stripCommand({ ...seeded, showAs: 'sideways' }, cards).show_as, 'left');
+}
+
+// --- a star whose row the card no longer has does not hold a slot (#639) --
+
+{
+  // ARRANGE: first-launch stars on Session and Weekly, then a report without the
+  // five-hour window, so Customize has no Session row to unstar it from
+  const payload = parseHostPayload({
+    entries: [{
+      id: 'anthropic',
+      display_name: 'Claude',
+      sections: [
+        { type: 'metric', label: 'Weekly (7d)', percent: 19 },
+        { type: 'metric', label: 'Fable (7d)', percent: 7 },
+        { type: 'text', label: 'Extra usage', value: '$1' },
+      ],
+    }],
+  });
+  const rowKeys = projectCards(payload, 0)[0].rows.map(rowKey);
+  const stars = { anthropic: ['metric:Session (5h)', 'metric:Weekly (7d)'] };
+
+  // ACT
+  const added = toggleStar(stars, 'anthropic', 'metric:Fable (7d)', rowKeys);
+  const capped = toggleStar(added.stars, 'anthropic', 'text:Extra usage', rowKeys);
+  const roomy = toggleStar({ anthropic: ['metric:Session (5h)'] }, 'anthropic', 'metric:Weekly (7d)', rowKeys);
+
+  // ASSERT: the new star takes the absent row's slot; two present stars still
+  // cap; with room to spare the absent star stays for when its row returns
+  assert.equal(added.error, '');
+  assert.deepEqual(added.stars.anthropic, ['metric:Weekly (7d)', 'metric:Fable (7d)']);
+  assert.equal(capped.error, 'Up to 2 stars per provider');
+  assert.deepEqual(capped.stars, added.stars);
+  assert.equal(roomy.error, '');
+  assert.deepEqual(roomy.stars.anthropic, ['metric:Session (5h)', 'metric:Weekly (7d)']);
 }
 
 // --- stars for providers that arrive late, and stars taken off on purpose (#437) --
@@ -2851,4 +2947,108 @@ console.log('ok');
   assert.equal(codex.action, 'device');
   assert.equal(codex.signInAccount, 'ChatGPT');
   assert.equal(codex.signInIssuer, 'OpenAI');
+}
+
+// --- active provider incident normalization & card projection ---------------
+{
+  const payload = parseHostPayload(JSON.stringify({
+    entries: [
+      {
+        id: 'anthropic',
+        display_name: 'Claude',
+        short_name: 'cld',
+        status: 'ready',
+        incident: {
+          severity: 'major_outage',
+          title: 'Claude API outage',
+          url: 'https://status.claude.com/',
+        },
+        sections: [],
+      },
+      {
+        id: 'openai',
+        display_name: 'Codex',
+        short_name: 'oai',
+        status: 'ready',
+        incident: {
+          severity: 'something_new',
+          title: 'Elevated latency',
+          url: 'http://insecure.example/bad',
+        },
+        sections: [],
+      },
+    ],
+  }));
+  assert.deepEqual(payload.entries[0].incident, {
+    severity: 'major_outage',
+    title: 'Claude API outage',
+    url: 'https://status.claude.com/',
+  });
+  assert.deepEqual(payload.entries[1].incident, {
+    severity: 'degraded_performance',
+    title: 'Elevated latency',
+    url: '',
+  });
+  const cards = projectCards(payload, 0, 'en');
+  assert.deepEqual(cards[0].incident, payload.entries[0].incident);
+  assert.deepEqual(cards[1].incident, payload.entries[1].incident);
+  assert.equal(incidentTone(null), '');
+  assert.deepEqual(
+    ['degraded_performance', 'partial_outage', 'major_outage', 'under_maintenance'].map((severity) => incidentTone({ severity })),
+    ['text-incident-yellow', 'text-incident-orange', 'text-meter-red', 'text-meter-blue'],
+  );
+  // ASSERT: a name every object inherits is not a status: it reads as the mildest, like any unknown one.
+  assert.equal(incidentTone({ severity: 'constructor' }), 'text-incident-yellow');
+  const incidentOf = (incident) => parseHostPayload(JSON.stringify({
+    entries: [{ id: 'anthropic', display_name: 'Claude', status: 'ready', incident, sections: [] }],
+  })).entries[0].incident;
+  assert.equal(incidentOf({ severity: 'constructor', title: 'x', url: '' }).severity, 'degraded_performance');
+  // ASSERT: a link past the limit is dropped whole, never cut to a different address.
+  const longLink = `https://stspg.io/${'a'.repeat(300)}`;
+  assert.equal(incidentOf({ severity: 'major_outage', title: 'x', url: longLink }).url, '');
+  assert.equal(incidentOf({ severity: 'major_outage', title: 'x', url: 'https://stspg.io/abc' }).url, 'https://stspg.io/abc');
+}
+
+// Grouped [[custom]] sources (`custom:<group>@<account>`) collapse into one
+// provider category with account tabs and a clean header title (#592).
+{
+  const payload = parseHostPayload(JSON.stringify({
+    entries: [
+      { id: 'custom:gemini@personal', display_name: 'Gemini · personal', status: 'ready', sections: [] },
+      { id: 'custom:gemini@work', display_name: 'Gemini · work', status: 'ready', sections: [] },
+      { id: 'custom:solo', display_name: 'Solo', status: 'ready', sections: [] },
+    ],
+  }));
+  const cards = projectCards(payload, 0, 'en');
+  const groups = providerGroups(cards);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].id, 'custom:gemini');
+  assert.equal(groups[0].cards.length, 2);
+  const header = groupDisplayName(groups[0], payload.providers);
+  assert.equal(header, 'Gemini');
+  assert.deepEqual(
+    groups[0].cards.map((card) => accountLabel(card, header, 'en')),
+    ['personal', 'work'],
+  );
+  assert.equal(groupDisplayName(groups[1], payload.providers), 'Solo');
+}
+
+// --- [tray] width and each style's own width ---------------------------------
+{
+  assert.equal(parseHostPayload({}).popoverWidth, null);
+  assert.equal(parseHostPayload({ popover_width: 337 }).popoverWidth, 337);
+  // A hand-edited 0 is a set width like any other: the host draws it at the lower limit, so
+  // the control must not read it as "unset".
+  assert.equal(parseHostPayload({ popover_width: 0 }).popoverWidth, 0);
+  // Anything that is not a u16 is "unset", never a width to draw.
+  for (const width of [65536, -1, 350.5, '350', true, {}, null]) {
+    assert.equal(parseHostPayload({ popover_width: width }).popoverWidth, null);
+  }
+  // The host names both styles' own widths; without them the hosts' constants stand in.
+  assert.deepEqual(parseHostPayload({}).popoverWidthDefaults, { classic: 300, native: 390 });
+  assert.deepEqual(parseHostPayload({ os: 'macos' }).popoverWidthDefaults, { classic: 320, native: 390 });
+  assert.deepEqual(parseHostPayload({ popover_width_defaults: [350, 440] }).popoverWidthDefaults, { classic: 350, native: 440 });
+  assert.deepEqual(parseHostPayload({ popover_width_defaults: [0, 99999] }).popoverWidthDefaults, { classic: 300, native: 390 });
+  assert.equal(parseHostPayload({}).popoverWidthError, '');
+  assert.equal(parseHostPayload({ popover_width_error: 'Could not save' }).popoverWidthError, 'Could not save');
 }

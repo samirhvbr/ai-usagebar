@@ -20,8 +20,17 @@ pub const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30
 pub struct HostFacts {
     /// Windows system accent colors for the Fluent popover; absent on other hosts.
     pub accent: Option<super::accent::Accent>,
+    /// Active appearance supplied by the Linux tray when running on Omarchy.
+    pub omarchy: Option<crate::theme::OmarchyAppearance>,
     /// Seconds between full reports; `[tray] refresh_minutes` × 60.
     pub refresh_secs: u64,
+    /// `[tray] width` in logical points; `None` is each style's own width.
+    pub popover_width: Option<u16>,
+    /// This host's own Classic and Native widths, in that order. The page derives the
+    /// width control's limits from the active one.
+    pub popover_width_defaults: [u16; 2],
+    /// Why the last `set-popover-width` was refused, or empty.
+    pub popover_width_error: String,
     /// Canonical "Ctrl+Shift+U" spelling of the registered shortcut, or empty.
     pub shortcut: String,
     /// Why the last `set-shortcut` was refused (already taken, unparsable), or empty.
@@ -116,6 +125,8 @@ pub const STAMPED_FACTS: &[&str] = &[
     "shortcut",
     "shortcut_error",
     "refresh_minutes",
+    "popover_width",
+    "popover_width_error",
     "updates",
     "update",
     "update_checked_at",
@@ -193,6 +204,8 @@ pub struct SignInFact {
 pub struct UpdateFact {
     /// Human-readable reason when `state` is "failed", or empty.
     pub error: String,
+    /// The signed cask bundle hands upgrades to Homebrew.
+    pub homebrew: bool,
     /// The release ships this OS/arch and the install directory is writable;
     /// otherwise the popover links the release page instead of installing.
     pub installable: bool,
@@ -209,7 +222,11 @@ pub struct UpdateFact {
 pub type SharedFacts = std::sync::Arc<std::sync::Mutex<HostFacts>>;
 
 /// Only the hosts read the whole record; the update worker edits in place.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(
+    windows,
+    target_os = "macos",
+    all(target_os = "linux", feature = "linux-tray")
+))]
 pub fn facts_snapshot(facts: &SharedFacts) -> HostFacts {
     facts.lock().map(|f| f.clone()).unwrap_or_default()
 }
@@ -235,7 +252,12 @@ impl Default for HostFacts {
     fn default() -> Self {
         Self {
             accent: None,
+            omarchy: None,
             refresh_secs: POLL_INTERVAL.as_secs(),
+            popover_width: None,
+            // Each host names its own in `host_facts`; zeros make the page fall back.
+            popover_width_defaults: [0, 0],
+            popover_width_error: String::new(),
             shortcut: String::new(),
             shortcut_error: String::new(),
             startup_enabled: false,
@@ -293,6 +315,7 @@ pub fn wrap_report(
             "url": sanitize_untrusted_field(&u.url),
             "state": u.state,
             "error": sanitize_untrusted_field(&u.error),
+            "homebrew": u.homebrew,
             "installable": u.installable,
         })
     });
@@ -332,6 +355,9 @@ pub fn wrap_report(
         "generated_at": now_ms,
         "next_refresh_at": now_ms.saturating_add(poll_ms),
         "refresh_minutes": facts.refresh_secs / 60,
+        "popover_width": facts.popover_width,
+        "popover_width_defaults": facts.popover_width_defaults,
+        "popover_width_error": sanitize_untrusted_field(&facts.popover_width_error),
         "startup_enabled": facts.startup_enabled,
         "os": host_os(),
         "shortcut": facts.shortcut,
@@ -341,7 +367,7 @@ pub fn wrap_report(
         "update_checked_at": facts.update_checked_at,
         "repository": repository_page(),
         "accounts": accounts,
-        "providers": super::providers::rows_json(&facts.providers, host_os() == "macos"),
+        "providers": super::providers::rows_json(&facts.providers, host_os()),
         "providers_error": sanitize_untrusted_field(&facts.providers_error),
         "key_check": facts.key_check.as_ref().map(|fact| {
             let state = match fact.state {
@@ -372,6 +398,7 @@ pub fn wrap_report(
         "primary": Value::Null,
         "entries": [],
     });
+    stamp_appearance(&mut payload, facts);
     if host_error.is_some() {
         return payload;
     }
@@ -394,6 +421,16 @@ pub fn wrap_report(
             payload
         }
     }
+}
+
+/// Update appearance independently of the report and its refresh timestamp.
+pub(super) fn stamp_appearance(payload: &mut Value, facts: &HostFacts) {
+    payload["desktop"] = json!(if facts.omarchy.is_some() {
+        "omarchy"
+    } else {
+        ""
+    });
+    payload["omarchy"] = json!(facts.omarchy);
 }
 
 /// Attach each entry's sign-in sentence from [`VendorId::sign_in_hint`].
@@ -691,6 +728,39 @@ mod tests {
     }
 
     #[test]
+    fn wrap_carries_only_host_omarchy_appearance_and_can_replace_a_stale_report() {
+        let mut host = facts("1.10.0", false);
+        let report = r#"{"desktop":"omarchy","omarchy":{"mode":"light"}}"#;
+        let mut payload = wrap_report(report, &host, 0, None);
+        assert_eq!(payload["desktop"], "");
+        assert_eq!(payload["omarchy"], Value::Null);
+        assert!(!STAMPED_FACTS.contains(&"desktop"));
+        assert!(!STAMPED_FACTS.contains(&"omarchy"));
+
+        host.omarchy = Some(crate::theme::OmarchyAppearance {
+            mode: "light",
+            rounding: 6,
+            colors: [("background", "#abcdef".into())].into(),
+        });
+        let expected = json!({
+            "mode": "light",
+            "rounding": 6,
+            "colors": { "background": "#abcdef" },
+        });
+        let current = wrap_report(report, &host, 0, Some("offline"));
+        assert_eq!(current["desktop"], "omarchy");
+        assert_eq!(current["omarchy"], expected);
+
+        stamp_appearance(&mut payload, &host);
+        assert_eq!(payload["desktop"], "omarchy");
+        assert_eq!(payload["omarchy"], expected);
+        assert_eq!(payload["generated_at"], 0);
+        stamp_appearance(&mut payload, &HostFacts::default());
+        assert_eq!(payload["desktop"], "");
+        assert_eq!(payload["omarchy"], Value::Null);
+    }
+
+    #[test]
     fn wrap_carries_shortcut_and_update_facts_sanitized() {
         let mut host = facts("1.10.0", false);
         host.shortcut = "Ctrl+Shift+U".into();
@@ -703,6 +773,7 @@ mod tests {
             state: "available".into(),
             url: "https://github.com/akitaonrails/ai-usagebar/releases/tag/v1.11.0".into(),
             version: "1.11.0".into(),
+            ..UpdateFact::default()
         });
         let payload = wrap_report(&sample_report(), &host, 0, None);
         assert_eq!(payload["shortcut"], "Ctrl+Shift+U");
@@ -965,6 +1036,27 @@ mod tests {
         let payload = wrap_report("{}", &HostFacts::default(), 0, None);
         for key in STAMPED_FACTS {
             assert!(payload.get(*key).is_some(), "{key} is not in the payload");
+        }
+    }
+
+    #[test]
+    fn the_popover_width_travels_in_reports_and_in_facts_only_pushes() {
+        let mut host = facts("1.52.3", false);
+        let payload = wrap_report(&sample_report(), &host, 0, None);
+        assert!(payload["popover_width"].is_null());
+        assert_eq!(payload["popover_width_error"], "");
+
+        host.popover_width = Some(337);
+        host.popover_width_defaults = [300, 390];
+        host.popover_width_error = "Could not save\u{1b}[31m".into();
+        let payload = wrap_report(&sample_report(), &host, 0, None);
+        assert_eq!(payload["popover_width"], 337);
+        assert_eq!(payload["popover_width_defaults"], json!([300, 390]));
+        assert_eq!(payload["popover_width_error"], "Could not save[31m");
+        // The control waits for the host's answer to each change, which arrives between
+        // reports: without these the number and a refusal would lag by a whole refresh.
+        for key in ["popover_width", "popover_width_error"] {
+            assert!(STAMPED_FACTS.contains(&key), "{key}");
         }
     }
 

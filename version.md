@@ -1,7 +1,7 @@
 # Version — samirhvbr fork of ai-usagebar
 
-**Current version:** `0.6.2`
-**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `7418f4c` (`v1.51.0`) — 77 commits of ours past it
+**Current version:** `0.7.0`
+**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `a8c4cf9` (`v1.57.0`) — 78 commits of ours past it
 
 The **first semver in this file is ours**, and that is not cosmetic: everything
 that reads a version here takes the first one it finds. Pointing that at the
@@ -29,6 +29,34 @@ Where this fork's CI runs: [`docs/ci.md`](docs/ci.md).
 
 Newest first. Each `##` heading is literally the commit subject. The upstream's
 own changelog, where it has one, is left alone: it is their record, not ours.
+
+## 0.7.0 - adopt upstream v1.57.0 while preserving ShvIA and native widgets
+
+Integrates upstream `v1.57.0`, exactly
+`a8c4cf90b986a7c1153c36bea662861a5e954ac7`, into fork main
+`47fbc4d2d5f28ee5fa4714cc357803bb8de66069`. The upstream point moves
+from `v1.51.0`; upstream package and release version fields remain unchanged.
+
+The fork retains ShvIA provider registration and projection, aggregate panel
+entries, named-account selection, API-status controls, and the signed native
+WidgetKit host/extension. The host keeps the same preferences domain, bundle
+identifiers, App Group and configured CLI path. Integration does not migrate
+configuration, credential stores or startup preferences.
+
+Local validation passed: `make test` (3,247 Rust tests, 25 ignored, plus the
+available frontend and packaging contracts), strict all-target Clippy,
+rustfmt, unused-dependency analysis, immutable changelog checks, popover SSR,
+the native menu harness, widget model and 30 publisher checks, seven widget
+packaging tests, and extension compilation/bootstrap verification. Test
+runners isolate their runtime home and environment from user preferences.
+
+Independent reviews checked the resolved GNOME merge, ShvIA integration,
+native single-collector behavior, and unchanged widget runtime sources.
+Linux GTK/WebKit runtime and KDE translation packaging require Linux CI;
+the latter's GNU `chmod` fixture also fails on unchanged upstream on macOS.
+No live provider calls or interactive desktop/widget acceptance are claimed
+by these source checks. Notebook installation uses the existing signing team,
+identifiers, settings and startup job, with a separate private rollback backup.
 
 ## 0.6.2 - use the macOS app extension bootstrap for WidgetKit
 

@@ -119,6 +119,15 @@ pub fn has_local_credentials(vendor: VendorId, config: &Config) -> bool {
         VendorId::Ollama => key_present(config, vendor),
         VendorId::OrcaRouter => key_present(config, vendor),
         VendorId::Lyceum => key_present(config, vendor),
+        VendorId::ExperientialLabs | VendorId::MartLlm => key_present(config, vendor),
+        VendorId::Fireworks => config
+            .fireworks
+            .account_id
+            .as_deref()
+            .is_some_and(|account| {
+                crate::fireworks::validate_account_id(account).is_ok()
+                    && key_present(config, vendor)
+            }),
         // File-exists only, like Grok Bot: parsing the JSON here would be
         // wasted work — the fetch reads the same file and reports honestly.
         VendorId::ModelStudio => crate::modelstudio::config_path(&config.modelstudio)
@@ -169,6 +178,22 @@ fn key_present(config: &Config, vendor: VendorId) -> bool {
                 )
                 .is_some()
             })
+        || keychain_entry_present(config, vendor)
+}
+
+/// On macOS, a declared `[keychain]` entry (for the vendor or one of its named
+/// accounts) counts as present without spawning `security(1)`, matching the
+/// provider catalog.
+fn keychain_entry_present(config: &Config, vendor: VendorId) -> bool {
+    if !crate::keychain::SUPPORTED || !Config::KEYCHAIN_VENDORS.contains(&vendor) {
+        return false;
+    }
+    config.keychain_entry(vendor, None).is_some()
+        || config.api_key_accounts(vendor).is_some_and(|accounts| {
+            accounts
+                .iter()
+                .any(|a| config.keychain_entry(vendor, Some(&a.label)).is_some())
+        })
 }
 
 /// The default Claude account exactly as the fetch resolves it: an explicit
@@ -576,7 +601,12 @@ mod tests {
     fn an_opt_in_vendor_is_neither_probed_nor_counted() {
         let config = Config::default();
         let state = DetectState::default();
-        let all = [VendorId::Cursor, VendorId::Devin, VendorId::Kiro];
+        let all = [
+            VendorId::Cursor,
+            VendorId::Devin,
+            VendorId::Fireworks,
+            VendorId::Kiro,
+        ];
         for force in [false, true] {
             let probed_vendors = std::cell::RefCell::new(Vec::new());
             let plan = plan(&config, &state, &all, force, |vendor| {
@@ -586,12 +616,18 @@ mod tests {
             assert_eq!(plan.enable, vec![VendorId::Cursor, VendorId::Kiro]);
             assert_eq!(plan.probed, 2, "force={force}");
             assert!(!probed_vendors.borrow().contains(&VendorId::Devin));
+            assert!(!probed_vendors.borrow().contains(&VendorId::Fireworks));
             assert!(plan.known.contains(&VendorId::Devin));
+            assert!(plan.known.contains(&VendorId::Fireworks));
         }
         assert!(VendorId::all().iter().all(|vendor| vendor.auto_detectable()
             != matches!(
                 vendor,
-                VendorId::Devin | VendorId::MuseCode | VendorId::Droid | VendorId::Mistral
+                VendorId::Devin
+                    | VendorId::MuseCode
+                    | VendorId::Droid
+                    | VendorId::Mistral
+                    | VendorId::Fireworks
             )));
     }
 
@@ -713,6 +749,46 @@ mod tests {
         // Another vendor's array is not this vendor's credential.
         config.kilo.api_key_env.clear();
         assert!(!key_present(&config, VendorId::Kilo));
+    }
+
+    #[test]
+    fn keychain_entry_counts_as_a_credential_only_where_supported() {
+        // Empty `api_key_env`s keep the probe off the real environment.
+        let mut config = Config::default();
+        config.zai.api_key_env.clear();
+        config.openrouter.api_key_env.clear();
+        config.kilo.api_key_env.clear();
+        config.ollama.api_key_env.clear();
+
+        let expected = crate::keychain::SUPPORTED;
+        config.keychain.insert("zai".into(), "ZaiKey".into());
+        let has_zai = has_local_credentials(VendorId::Zai, &config);
+        assert_eq!(has_zai, expected);
+        assert!(!has_local_credentials(VendorId::Kilo, &config));
+
+        // Named-account entries require a matching [[<vendor>.accounts]] entry.
+        let or_key = "ORWorkKey";
+        config
+            .keychain
+            .insert("openrouter.work".into(), or_key.into());
+        let has_or = has_local_credentials(VendorId::Openrouter, &config);
+        assert!(!has_or);
+        config
+            .openrouter
+            .accounts
+            .push(crate::config::ApiKeyAccount {
+                label: "work".into(),
+                api_key_env: None,
+                api_key: None,
+                management_api_key_env: None,
+                monthly_limit: None,
+            });
+        let has_or = has_local_credentials(VendorId::Openrouter, &config);
+        assert_eq!(has_or, expected);
+
+        // Non-KEYCHAIN_VENDORS never qualify through [keychain].
+        config.keychain.insert("ollama".into(), "OllamaKey".into());
+        assert!(!has_local_credentials(VendorId::Ollama, &config));
     }
 
     #[test]

@@ -504,11 +504,28 @@ kiro-cli's database is opened read-only and is never modified.
 `{nous_rollover_credits}`, `{nous_balance}`, `{balance}`
 
 These describe the Portal account the OAuth login reads. `{nous_pct}` is the
-consumed share of the monthly subscription-credit pool, a whole number held to
-0..=100 and computed from the subscription credits alone, never from top-up
-credits; it is `—` when the Portal omits the monthly allocation or the
-subscription credits remaining. `{nous_renewal}` counts down to the end of the
-current period (`—` when none is stated). The credit placeholders are plain
+consumed share of the account's usage, a whole number held to 0..=100, and
+which figure that is depends on the plan the Portal reports:
+
+- **Plans with rolling limits** (the Portal's `usage_window`: today, this week,
+  this month, and large models for the month) report consumption per window and
+  leave the credit balances at zero. `{nous_pct}` is then the all-model window
+  (`day`, `week`, or `month`) closest to its limit — the one that is actually
+  blocking — and not the broadest window; model-subset caps such as `Large
+  models (monthly)` (`top_tier`) render as their own row without driving the
+  account-wide headline. The TUI panel, the Omarchy panel and the tooltip list
+  every window separately with its own figure and countdown. `{nous_renewal}`
+  counts down to that same headline window's reset, so the two halves of
+  `{nous_pct}% · {nous_renewal}` describe one window.
+- **Plans with a credit allocation** report no usage windows, and `{nous_pct}`
+  is the consumed share of the monthly subscription-credit pool, computed from
+  the subscription credits alone, never from top-up credits; it is `—` when the
+  Portal omits the monthly allocation or the subscription credits remaining.
+  `{nous_renewal}` then counts down to the end of the current period.
+
+`{nous_renewal}` is `—` when neither a window reset nor a period end is stated.
+The tooltip's `Renews` line always counts down to the subscription period,
+whichever model the plan uses. The credit placeholders are plain
 numbers without a currency symbol: whole credits print without decimals,
 fractions keep up to six decimal places with trailing zeros trimmed, and a
 value the Portal does not report is `—`. `{nous_top_up_credits_remaining}`
@@ -517,9 +534,10 @@ aliases `{nous_purchased_credits_remaining}`. `{nous_balance}` and its alias
 
 The default format is `{nous_pct}% · {nous_renewal}`; with no `format`
 configured and no percentage available, the bar shows the renewal countdown
-alone. Nous has one pool and one period, so `{session_pct}` and
-`{weekly_pct}` alias `{nous_pct}`, `{session_reset}` and `{weekly_reset}`
-alias `{nous_renewal}`, and `{plan}` aliases `{nous_plan}`. There are no
+alone. The generic `{session_pct}` and `{weekly_pct}` alias `{nous_pct}`,
+`{session_reset}` and `{weekly_reset}` alias `{nous_renewal}`, and `{plan}`
+aliases `{nous_plan}` — so on a plan with rolling limits they carry the
+headline window rather than a session or a week specifically. There are no
 elapsed or pace placeholders.
 
 ## Command Code
@@ -533,11 +551,12 @@ elapsed or pace placeholders.
 
 The rolling windows are priced in dollars, so the `*_used` and `*_cap`
 placeholders expand to money rather than counts. The monthly family describes
-the plan's credit allowance as a window: `{cc_monthly_used}` is the spend
-derived from the credit ledger against the plan pool, and
-`{cc_monthly_reset}` is the subscription's billing period end, when the
-ledger refills. A plan the release does not know, or a response without the
-credit ledger, leaves the monthly family and `{cc_credits_reset}` at `—`.
+the plan's credit allowance as a window: `{cc_monthly_used}` and
+`{cc_credits_spent}` reflect only the plan's monthly pool. `{cc_credits}`
+sums the spendable monthly, purchased, and free credits. An unknown plan or
+missing monthly balance leaves the monthly spend and window at `—`.
+The window resets at the subscription's billing period end, which is also
+shown separately as `{cc_credits_reset}` when available.
 `{session_pct}` and `{weekly_pct}` alias the 5-hour and weekly windows.
 
 
@@ -593,6 +612,25 @@ caches remain readable, including monthly-only windows, activity cost, and
 missing resets (`—`). The current usage-history response is not quota data
 and is rejected. Live balance snapshots have no activity cost, so `{oll_cost}`
 is `—`. See [ollama-setup.md](ollama-setup.md).
+
+## MartLLM
+
+`{ull_balance}` is available prepaid USD, `{ull_total}` is the full wallet
+balance, and `{ull_held}` is the amount set aside for in-flight requests.
+No quota percentage or reset is reported. The vendor short name is `ull`.
+
+## Experiential Labs
+
+`{explabs_balance}` is the prepaid USD wallet balance (negative when
+overdrawn). `{explabs_pct}` and `{explabs_reset}` describe the reported
+daily allowance and are empty when unavailable. The default bar shows its
+percentage when available, otherwise the wallet balance. The vendor short
+name is `xpl`.
+
+## Fireworks
+
+`{fw_monthly_cost}` is the rated USD cost month-to-date (UTC). There is no
+balance, quota percentage, or reset. The vendor short name is `fwk`.
 
 ## Lyceum
 

@@ -26,6 +26,7 @@
   "api_key_rejected": "{provider} recusou esta chave.",
   "api_key_save": "Salvar",
   "api_key_stored_note": "Salva no config.toml, legível só por você.",
+  "api_key_keychain_hint": "No macOS você pode apontar para um item do Keychain em vez de colar a chave: digite kc: seguido do nome do item, ex.: kc:MinhaChaveZAI. É o nome do -s em security add-generic-password. O nome é salvo na tabela [keychain] do config.toml; a chave continua no Keychain.",
   "api_keys": "Chaves de API",
   "app_icon": "Ícone do app",
   "appearance": "Aparência",
@@ -100,6 +101,7 @@
   "hide_row": "Ocultar linha",
   "highest": "Maior uso",
   "hours_ago": "há {hours} h",
+  "incident_active": "Incidente ativo: {title}",
   "install": "Instalar",
   "install_update": "Instalar atualização",
   "installing": "Instalando…",
@@ -318,5 +320,10 @@
   "sign_in_denied": "O login foi recusado no navegador.",
   "sign_in_failed": "Não foi possível entrar.",
   "sign_in_try_again": "Tentar de novo",
-  "sign_in_no_answer": "O tray não respondeu. Feche e tente de novo."
+  "sign_in_no_answer": "O tray não respondeu. Feche e tente de novo.",
+  "popover_width": "Largura do popover",
+  "popover_width_hint": "De três quartos a três vezes a largura original deste estilo, em pontos. Segure uma seta para ir mais rápido; a seta de restaurar volta à original.",
+  "restore_popover_width": "Restaurar largura original",
+  "increase_popover_width": "Aumentar largura",
+  "decrease_popover_width": "Diminuir largura"
 }

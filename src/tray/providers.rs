@@ -57,11 +57,18 @@ pub(crate) fn sign_in_for(vendor: VendorId, macos: bool) -> SignIn {
 }
 
 /// The `providers` array of the popover payload.
-pub(crate) fn rows_json(rows: &[VendorStatus], macos: bool) -> Value {
+pub(crate) fn rows_json(rows: &[VendorStatus], os: &str) -> Value {
+    let macos = os == "macos";
     Value::Array(
         rows.iter()
             .filter_map(|row| {
                 let vendor = VendorId::from_slug(row.id)?;
+                let key = crate::tui::settings::key_vendor_for_slug(row.id);
+                let action = match (os, sign_in_for(vendor, macos)) {
+                    ("linux", SignIn::Terminal(_)) => SignIn::None,
+                    ("linux", SignIn::Settings) if key.is_none() => SignIn::None,
+                    (_, action) => action,
+                };
                 let mut entry = json!({
                     "id": row.id,
                     "name": row.name,
@@ -70,16 +77,13 @@ pub(crate) fn rows_json(rows: &[VendorStatus], macos: bool) -> Value {
                     "configured": row.configured,
                     "env": row.env,
                     "sign_in": vendor.sign_in_hint(),
-                    "action": sign_in_for(vendor, macos).kind(),
+                    "action": action.kind(),
                     "add_accounts": add_account_kinds(vendor, macos),
                 });
                 // The key dialog's fields, straight from the settings
                 // overlay's own table: the popover keeps no credential
                 // labels of its own, and only key vendors get the pair.
-                if let (Some(key), Some(obj)) = (
-                    crate::tui::settings::key_vendor_for_slug(row.id),
-                    entry.as_object_mut(),
-                ) {
+                if let (Some(key), Some(obj)) = (key, entry.as_object_mut()) {
                     obj.insert("key_label".into(), json!(key.secret_label));
                     obj.insert("key_note".into(), json!(key.note));
                 }
@@ -328,6 +332,37 @@ fn clean_vendor_diagnostic(slug: &str, key: &str) {
     }
 }
 
+/// What the dialog's field held: a pasted key, or the `kc:<service>` form
+/// naming a login-Keychain generic-password item for the `[keychain]` table.
+/// Parsed here — the host owns the write, so it owns what the value means.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum KeyCandidate {
+    Inline(String),
+    Keychain(String),
+}
+
+/// Written by hand so a pasted key cannot end up in a log line or in the
+/// output of a failed assertion. The Keychain service name is already
+/// plaintext in config.toml, so it is printed.
+impl std::fmt::Debug for KeyCandidate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            KeyCandidate::Inline(_) => f.write_str("Inline(<redacted>)"),
+            KeyCandidate::Keychain(service) => f.debug_tuple("Keychain").field(service).finish(),
+        }
+    }
+}
+
+/// Split the dialog's raw value into a candidate. `kc:` names a Keychain
+/// service; anything else — including a bare `kc:` with no name — is a
+/// pasted key and goes through the existing key rules.
+pub(crate) fn key_candidate(raw: &str) -> KeyCandidate {
+    match raw.strip_prefix("kc:") {
+        Some(service) => KeyCandidate::Keychain(service.to_string()),
+        None => KeyCandidate::Inline(raw.to_string()),
+    }
+}
+
 /// The shared check: parse the request, publish `Checking`, run the
 /// snapshot — write — fetch — restore dance on its own thread. `fetch`,
 /// `bust_cache`, `clean_diagnostic`, `env_set`, `on_catalog` and `notify`
@@ -359,8 +394,46 @@ pub(crate) fn request_key_check_with(
     let Some(vendor) = crate::tui::settings::key_vendor_for_slug(&slug) else {
         return Ok(None);
     };
-    if crate::tui::settings::validate_key_value(vendor, &key).is_err() {
-        return Ok(None);
+    let candidate = key_candidate(&key);
+    match &candidate {
+        KeyCandidate::Inline(pasted) => {
+            if crate::tui::settings::validate_key_value(vendor, pasted).is_err() {
+                return Ok(None);
+            }
+        }
+        KeyCandidate::Keychain(service) => {
+            // `kc:` is unmistakably intentional, so every refusal here is
+            // loud (an invalid pasted key stays silent, like today). The
+            // reference serves only the vendors the `[keychain]` table
+            // resolves, and a Keychain only exists on macOS.
+            if !crate::config::Config::KEYCHAIN_VENDORS.contains(&vendor.id) {
+                return Err(KeyCheckFact {
+                    id: slug,
+                    seq,
+                    state: KeyCheckState::Failed,
+                    error: format!(
+                        "{} does not read keys from the Keychain; paste the key instead.",
+                        vendor.id.display_name()
+                    ),
+                });
+            }
+            if !cfg!(target_os = "macos") {
+                return Err(KeyCheckFact {
+                    id: slug,
+                    seq,
+                    state: KeyCheckState::Failed,
+                    error: "Keychain references (kc:…) work on macOS only.".into(),
+                });
+            }
+            if let Err(error) = crate::tui::settings::validate_keychain_service(vendor, service) {
+                return Err(KeyCheckFact {
+                    id: slug,
+                    seq,
+                    state: KeyCheckState::Failed,
+                    error: error.user_message(),
+                });
+            }
+        }
     }
     // The path is resolved here, before the thread, so the thread's
     // snapshot — write — restore trio all touch the one file, and the
@@ -435,7 +508,7 @@ pub(crate) fn request_key_check_with(
                 &facts,
                 &path,
                 &spawned_slug,
-                key,
+                candidate,
                 seq,
                 fetch,
                 bust_cache,
@@ -463,6 +536,45 @@ fn key_check_request(value: &Value) -> Option<(String, String, u64)> {
     ))
 }
 
+/// What the check wrote, for the later compare-and-restore: the inline
+/// key's snapshot or the `[keychain]` entry's.
+enum WrittenCheck {
+    Inline(crate::tui::settings::KeySnapshot),
+    Keychain(crate::tui::settings::KeychainSnapshot),
+}
+
+/// Restore what the check wrote, dispatching on the candidate's kind. One
+/// place, so the two branches cannot drift.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+fn restore_check_write(
+    path: &std::path::Path,
+    vendor: &crate::tui::settings::KeyVendor,
+    snapshot: &WrittenCheck,
+    candidate: &KeyCandidate,
+) -> bool {
+    match (snapshot, candidate) {
+        (WrittenCheck::Inline(snapshot), KeyCandidate::Inline(pasted)) => {
+            crate::tui::settings::restore_inline_key_snapshot(path, vendor, snapshot, pasted)
+                .is_ok()
+        }
+        (WrittenCheck::Keychain(snapshot), KeyCandidate::Keychain(service)) => {
+            crate::tui::settings::restore_keychain_snapshot(path, vendor, snapshot, service).is_ok()
+        }
+        // The snapshot and the candidate are one value; the pairing cannot
+        // disagree.
+        _ => true,
+    }
+}
+
+/// What a failed restore appends to the verdict, in the candidate's voice.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+fn stayed_message(candidate: &KeyCandidate) -> &'static str {
+    match candidate {
+        KeyCandidate::Inline(_) => " The new key stayed in config.toml.",
+        KeyCandidate::Keychain(_) => " The new Keychain reference stayed in config.toml.",
+    }
+}
+
 /// One key check at a time: the snapshot — write — fetch — restore window
 /// must be atomic, or a second check's snapshot would capture the first
 /// check's key as "the previous value" and its restore would write it back
@@ -488,7 +600,7 @@ fn run_key_check(
     facts: &SharedFacts,
     path: &std::path::Path,
     slug: &str,
-    key: String,
+    candidate: KeyCandidate,
     seq: u64,
     fetch: impl FnOnce(&str) -> std::result::Result<String, String>,
     bust_cache: impl Fn(&str) -> std::result::Result<(), String>,
@@ -518,34 +630,50 @@ fn run_key_check(
     // with the saved-key message — never overwritten by the candidate, and
     // never fetched on. On a refusal the candidate never touched the file,
     // so there is nothing to restore; the refusal message is the verdict.
-    let snapshot =
-        match crate::tui::settings::snapshot_and_write_inline_key_if_absent(path, vendor, &key) {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                finish_key_check(
-                    facts,
-                    slug,
-                    seq,
-                    KeyCheckState::Failed,
-                    error.user_message(),
-                    on_catalog,
-                    notify,
-                );
-                return;
-            }
-        };
-    // The verdict must rest on a reading made under the key just written:
-    // drop whatever the vendor's cache still holds from before the write.
-    // A bust the thread cannot prove is a bust that did not happen: the
-    // fetch is skipped, the config is restored, and the refusal says so.
+    let snapshot = match &candidate {
+        KeyCandidate::Inline(pasted) => {
+            crate::tui::settings::snapshot_and_write_inline_key_if_absent(path, vendor, pasted)
+                .map(WrittenCheck::Inline)
+        }
+        KeyCandidate::Keychain(service) => {
+            crate::tui::settings::snapshot_and_write_keychain_entry_if_absent(path, vendor, service)
+                .map(WrittenCheck::Keychain)
+        }
+    };
+    let snapshot = match snapshot {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            finish_key_check(
+                facts,
+                slug,
+                seq,
+                KeyCheckState::Failed,
+                error.user_message(),
+                on_catalog,
+                notify,
+            );
+            return;
+        }
+    };
+    // Only a pasted inline secret needs scrubbing: a Keychain service name is
+    // already plaintext in config.toml and must stay intact in missing/locked
+    // Keychain errors (any secret read from Keychain is redacted downstream).
+    let secret = match &candidate {
+        KeyCandidate::Inline(value) => value.as_str(),
+        KeyCandidate::Keychain(_) => "",
+    };
+    // The verdict must rest on a reading made under the credential just
+    // written: drop whatever the vendor's cache still holds from before
+    // the write. A bust the thread cannot prove is a bust that did not
+    // happen: the fetch is skipped, the config is restored, and the
+    // refusal says so.
     if (bust_cache)(slug).is_err() {
         let mut error =
             "Could not clear the provider's cache, so the key was not checked.".to_string();
-        if crate::tui::settings::restore_inline_key_snapshot(path, vendor, &snapshot, &key).is_err()
-        {
-            error.push_str(" The new key stayed in config.toml.");
+        if !restore_check_write(path, vendor, &snapshot, &candidate) {
+            error.push_str(stayed_message(&candidate));
         }
-        drop(key);
+        drop(candidate);
         error = cut_key_check_error(&error);
         drop(_guard);
         finish_key_check(
@@ -560,25 +688,24 @@ fn run_key_check(
         return;
     }
     let (state, mut error) = key_check_result(slug, fetch(slug));
-    // The key's last use: strip it out of the verdict before it is dropped.
-    error = scrub_key(&error, &key);
+    // The pasted secret's last use: strip it out of the verdict before it is
+    // dropped. An empty secret leaves Keychain service names untouched.
+    error = scrub_key(&error, secret);
     // A refusal gives the config back exactly the state the snapshot took
     // — only the fields that still hold what the check wrote; a restore
-    // that fails itself says so, since the new key stayed.
-    if state == KeyCheckState::Failed
-        && crate::tui::settings::restore_inline_key_snapshot(path, vendor, &snapshot, &key).is_err()
-    {
-        error.push_str(" The new key stayed in config.toml.");
+    // that fails itself says so, since the new credential stayed.
+    if state == KeyCheckState::Failed && !restore_check_write(path, vendor, &snapshot, &candidate) {
+        error.push_str(stayed_message(&candidate));
     }
-    // A refused check must not leave the key in the persisted diagnostic
-    // the fetch wrote (the provider's answer may name it) or in the 429
-    // backoff the candidate key armed: bust the cache again, and when that
+    // A refused check must not leave the candidate in the persisted
+    // diagnostic the fetch wrote (the provider's answer may name it) or in
+    // the 429 backoff it armed: bust the cache again, and when that
     // removal fails, scrub the diagnostic in place. The scrub needs the
-    // key, so this is its last use: it runs before the drop.
+    // candidate, so this is its last use: it runs before the drop.
     if state == KeyCheckState::Failed {
-        (clean_diagnostic)(slug, &key);
+        (clean_diagnostic)(slug, secret);
     }
-    drop(key);
+    drop(candidate);
     error = cut_key_check_error(&error);
     // The snapshot — write — restore window is over; the publish and the
     // catalog request may run while the next check takes the lock.
@@ -761,7 +888,7 @@ mod tests {
     #[test]
     fn rows_carry_every_vendor_with_hint_and_action() {
         let rows = default_rows();
-        let json = rows_json(&rows, true);
+        let json = rows_json(&rows, "macos");
         let list = json.as_array().unwrap();
         assert_eq!(list.len(), VendorId::all().len());
         let cursor = list.iter().find(|row| row["id"] == "cursor").unwrap();
@@ -774,7 +901,7 @@ mod tests {
     #[test]
     fn device_providers_sign_in_from_the_popover_with_their_words() {
         let rows = default_rows();
-        let json = rows_json(&rows, true);
+        let json = rows_json(&rows, "macos");
         let list = json.as_array().unwrap();
         let row = |id: &str| list.iter().find(|row| row["id"] == id).unwrap().clone();
         for (id, account, issuer) in [
@@ -793,6 +920,21 @@ mod tests {
             assert_eq!(row["action"], "terminal", "{id}");
             assert!(row.get("sign_in_account").is_none(), "{id}");
         }
+    }
+
+    #[test]
+    fn linux_advertises_only_usable_credential_actions() {
+        let json = rows_json(&default_rows(), "linux");
+        let list = json.as_array().unwrap();
+        let row = |id: &str| list.iter().find(|row| row["id"] == id).unwrap();
+        assert_eq!(row("anthropic")["action"], "");
+        assert_eq!(
+            row("anthropic")["sign_in"],
+            VendorId::Anthropic.sign_in_hint()
+        );
+        assert_eq!(row("openai")["action"], "device");
+        assert_eq!(row("openrouter")["action"], "settings");
+        assert!(row("openrouter")["key_label"].is_string());
     }
 
     #[test]
@@ -894,7 +1036,7 @@ mod tests {
                 cline_signed_in: &|_| false,
             },
         );
-        let json = rows_json(&rows, true);
+        let json = rows_json(&rows, "macos");
         let list = json.as_array().unwrap();
         // Every key vendor carries the overlay's own label and note...
         for vendor in crate::tui::settings::KEY_VENDORS {
@@ -1119,7 +1261,7 @@ mod tests {
                     &facts,
                     &path,
                     "zai",
-                    "test-key-value".into(),
+                    KeyCandidate::Inline("test-key-value".into()),
                     1,
                     |_| {
                         fetched.set(true);
@@ -2202,6 +2344,135 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(windows, target_os = "macos"))]
+    fn key_check_keychain_reference_is_refused_for_a_vendor_the_table_does_not_serve() {
+        let guard = override_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let original = "[ui]\nprimary = \"kimi\"\n";
+        std::fs::write(&path, original).unwrap();
+        crate::config::set_override_path(&path);
+        let facts = default_facts();
+        let fetch_called = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let called = std::sync::Arc::clone(&fetch_called);
+        let result = request_key_check_with(
+            &facts,
+            &key_check_value("kimi", "kc:MyKey", 21),
+            move |_| {
+                called.store(true, Ordering::Relaxed);
+                Ok(String::new())
+            },
+            |_| Ok(()),
+            |_, _| {},
+            |_| false,
+            || {},
+            || {},
+        );
+        let fact = result.expect_err("kc: for a vendor without the table must refuse");
+        assert_eq!(fact.state, KeyCheckState::Failed);
+        assert_eq!(
+            fact.error,
+            "Kimi does not read keys from the Keychain; paste the key instead."
+        );
+        assert!(!fetch_called.load(Ordering::Relaxed));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        drop(guard);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn key_check_keychain_reference_off_macos_is_refused() {
+        let guard = override_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[ui]\nprimary = \"zai\"\n").unwrap();
+        crate::config::set_override_path(&path);
+        let facts = default_facts();
+        let result = request_key_check_with(
+            &facts,
+            &key_check_value("zai", "kc:MyKey", 22),
+            |_| Ok(String::new()),
+            |_| Ok(()),
+            |_, _| {},
+            |_| false,
+            || {},
+            || {},
+        );
+        let fact = result.expect_err("kc: off macOS must refuse");
+        assert_eq!(fact.state, KeyCheckState::Failed);
+        assert_eq!(fact.error, "Keychain references (kc:…) work on macOS only.");
+        drop(guard);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn key_check_keychain_reference_accepts_and_writes_the_entry() {
+        let guard = override_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[ui]\nprimary = \"zai\"\n").unwrap();
+        crate::config::set_override_path(&path);
+        let facts = default_facts();
+        let handle = request_key_check_with(
+            &facts,
+            &key_check_value("zai", "kc:MyZaiKey", 23),
+            |_| Ok(r#"{"entries":[{"id":"zai","status":"ready","stale":false}]}"#.into()),
+            |_| Ok(()),
+            |_, _| {},
+            |_| false,
+            || {},
+            || {},
+        )
+        .expect("spawn")
+        .unwrap();
+        handle.join().unwrap();
+        // An accepted reference stays as the `[keychain]` entry — the
+        // secret itself never reaches the file — with the vendor opted in.
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(written.contains("[keychain]"), "{written}");
+        assert!(written.contains(r#"zai = "MyZaiKey""#), "{written}");
+        assert!(written.contains("enabled = true"), "{written}");
+        let fact = facts_snapshot(&facts)
+            .key_check
+            .expect("the check must publish its verdict");
+        assert_eq!(fact.state, KeyCheckState::Ok);
+        drop(guard);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn key_check_keychain_reference_failed_restores_the_table() {
+        let guard = override_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let original = "[ui]\nprimary = \"zai\"\n";
+        std::fs::write(&path, original).unwrap();
+        crate::config::set_override_path(&path);
+        let facts = default_facts();
+        let handle = request_key_check_with(
+            &facts,
+            &key_check_value("zai", "kc:MyZaiKey", 24),
+            |_| Err("HTTP 401: invalid key".to_string()),
+            |_| Ok(()),
+            |_, _| {},
+            |_| false,
+            || {},
+            || {},
+        )
+        .expect("spawn")
+        .unwrap();
+        handle.join().unwrap();
+        // A refused reference is gone: neither the `[keychain]` table nor
+        // the vendor section the check created survives the restore.
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        let fact = facts_snapshot(&facts)
+            .key_check
+            .expect("the check must publish its verdict");
+        assert_eq!(fact.state, KeyCheckState::Failed);
+        drop(guard);
+    }
+
+    #[test]
     fn key_check_result_decides_from_the_report_entry() {
         let ready = r#"{"entries":[{"id":"zai","status":"ready","stale":false}]}"#;
         assert_eq!(
@@ -2286,5 +2557,47 @@ mod tests {
         );
         // A short key has no eight-char window: exact replacement only.
         assert_eq!(scrub_key("short", "short"), "[key]");
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn key_check_keychain_error_preserves_service_name() {
+        let guard = override_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let original = "[zai]\nenabled = false\n";
+        std::fs::write(&path, original).unwrap();
+        crate::config::set_override_path(&path);
+
+        let facts = default_facts();
+        let cleaned = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let cleaned_hook = std::sync::Arc::clone(&cleaned);
+        let expected = "Keychain item \"MyZaiKeyName\" not found; truncated MyZaiKey";
+        let handle = request_key_check_with(
+            &facts,
+            &key_check_value("zai", "kc:MyZaiKeyName", 1),
+            move |_| Err(expected.to_string()),
+            |_| Ok(()),
+            move |slug, secret| {
+                let entry = (slug.to_string(), secret.to_string());
+                cleaned_hook.lock().unwrap().push(entry);
+            },
+            |_| false,
+            || {},
+            || {},
+        )
+        .expect("spawn")
+        .unwrap();
+        handle.join().unwrap();
+
+        let fact = facts_snapshot(&facts)
+            .key_check
+            .expect("the verdict must be published");
+        assert_eq!(fact.state, KeyCheckState::Failed);
+        assert_eq!(fact.error, expected);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        let expected_clean = vec![("zai".to_string(), String::new())];
+        assert_eq!(*cleaned.lock().unwrap(), expected_clean);
+        drop(guard);
     }
 }

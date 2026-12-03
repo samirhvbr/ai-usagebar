@@ -135,6 +135,12 @@ export interface CardWarning {
   title: string;
 }
 
+export interface IncidentInfo {
+  severity: "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance";
+  title: string;
+  url: string;
+}
+
 export interface ResetCredit {
   expiresAt: string;
   title: string;
@@ -161,6 +167,7 @@ export interface Card {
   stale: boolean;
   title: string;
   warning: CardWarning | null;
+  incident?: IncidentInfo | null;
 }
 
 export interface MetricSection {
@@ -204,6 +211,7 @@ export interface Entry {
   shortName: string;
   stale: boolean;
   status: string;
+  incident?: IncidentInfo | null;
 }
 
 export type UpdateMode = "auto" | "notify" | "off";
@@ -212,6 +220,7 @@ export type UpdateState = "available" | "checking" | "downloading" | "failed" | 
 
 export interface UpdateInfo {
   error: string;
+  homebrew: boolean;
   /** The release ships this OS/arch and the install directory is writable. */
   installable: boolean;
   state: UpdateState;
@@ -371,6 +380,12 @@ export interface Payload {
   providersError: string;
   /** Host refresh interval; one of 1, 5, 10, 15, 30 or 60. */
   refreshMinutes: number;
+  /** `[tray] width` in logical points; null is the active style's own width. */
+  popoverWidth: number | null;
+  /** Each style's own width on this host; the width control's limits are three quarters and three times it. */
+  popoverWidthDefaults: Record<PopoverStyle, number>;
+  /** Why the host refused the last width change, or empty. */
+  popoverWidthError: string;
   shortcut: string;
   shortcutError: string;
   startupEnabled: boolean;

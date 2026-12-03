@@ -2,16 +2,20 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {splitVendorSetting} from './api-status-logic.js';
+import {commandFailure, errorLine, parseReport, trendUnsupported} from './report-model.js';
 
-const source = readFileSync(new URL('./extension.js', import.meta.url), 'utf8');
-const helper = source.match(/\r?\nfunction verticalBox\([^)]*\) \{\r?\n[\s\S]*?\r?\n\}\r?\n/);
+const read = name => readFileSync(new URL(`./${name}`, import.meta.url), 'utf8');
+const source = read('extension.js');
+const viewSource = read('entry-view.js');
+const helper = viewSource.match(/\r?\nexport function verticalBox\([^)]*\) \{\r?\n[\s\S]*?\r?\n\}\r?\n/);
 assert.ok(helper, 'vertical layouts must handle both Shell property names');
-assert.doesNotMatch(source.replace(helper[0], ''), /\b(?:orientation|vertical)\s*:/);
+for (const other of [source, viewSource.replace(helper[0], ''), read('desktop-widget.js')])
+    assert.doesNotMatch(other, /\b(?:orientation|vertical)\s*:/);
 
 // Execute the actual helper against each API shape. Unsupported properties
 // throw, as GJS does, and the caller's layout properties must survive.
 for (const modern of [false, true]) {
-    const result = runInNewContext(`${helper[0]}\nverticalBox({x_expand: true});`, {
+    const result = runInNewContext(`${helper[0].replace('export ', '')}\nverticalBox({x_expand: true});`, {
         HAS_ORIENTATION: modern,
         Clutter: {Orientation: {VERTICAL: 1}},
         St: {BoxLayout: class {
@@ -95,6 +99,90 @@ argv = null;
 refresh._refresh();
 assert.equal(reports, 1);
 assert.equal(argv, null);
+
+// Both menu refresh buttons and menu-open use the same aggregate-aware
+// dispatcher: opening the menu must not queue a second identical report.
+const refreshAllSrc = source.match(/\n {4}_refreshAll\(\) \{\n[\s\S]*?\n {4}\}/);
+assert.ok(refreshAllSrc);
+const RefreshAll = runInNewContext(`(class { ${refreshSrc[0]} ${refreshAllSrc[0]} })`, {
+    splitVendorSetting, resolveBinary: () => '/fixture/ai-usagebar', FORMAT: 'fixture',
+});
+for (const entries of [[], ['anthropic@work', 'openai']]) {
+    let panelCalls = 0;
+    let reportCalls = 0;
+    const indicator = new RefreshAll();
+    Object.assign(indicator, {
+        _vendor: 'anthropic@work', _panelEntryIds: () => entries,
+        _run: () => panelCalls++, _refreshReport: () => reportCalls++,
+    });
+    indicator._refreshAll();
+    assert.equal(reportCalls, 1);
+    assert.equal(panelCalls, entries.length ? 0 : 1);
+}
+
+// The new trend request must preserve the raw named-account report used by
+// the aggregate strip, including after retrying an older CLI without --trend.
+const reportSrc = source.match(/\n {4}_refreshReport\(\) \{\n[\s\S]*?\n {4}\}/);
+const parseJsonSrc = source.match(/\nfunction parseJson\(text\) \{\n[\s\S]*?\n\}/);
+assert.ok(reportSrc && parseJsonSrc);
+const Report = runInNewContext(`${parseJsonSrc[0]}\n(class { ${reportSrc[0]} })`, {
+    resolveBinary: () => '/fixture/ai-usagebar',
+    commandFailure, errorLine, parseReport, trendUnsupported,
+});
+const report = new Report();
+const requests = [];
+const shown = [];
+Object.assign(report, {
+    menu: {isOpen: true}, _trendUnsupportedFor: null,
+    _run: (_job, args, handlers) => requests.push({args: [...args], handlers}),
+    _showReport: (...args) => shown.push(args),
+});
+report._refreshReport();
+assert.deepEqual(requests[0].args, ['/fixture/ai-usagebar', 'usage', '--json', '--trend']);
+requests[0].handlers.done('', "error: unexpected argument '--trend' found", false);
+assert.deepEqual(requests[1].args, ['/fixture/ai-usagebar', 'usage', '--json']);
+assert.equal(shown.length, 0);
+const fixture = {entries: [{id: 'anthropic@work', display_name: 'Claude (work)',
+    sections: [{type: 'metric', label: 'Session', percent: 27, window_secs: 18000}]}]};
+requests[1].handlers.done(JSON.stringify(fixture), '', true);
+assert.equal(shown[0][0].entries[0].id, 'anthropic@work');
+assert.equal(JSON.stringify(shown[0][1]), JSON.stringify(fixture));
+report.menu.isOpen = false;
+report._trendUnsupportedFor = null;
+report._refreshReport();
+assert.deepEqual(requests[2].args, ['/fixture/ai-usagebar', 'usage', '--json']);
+requests[2].handlers.failed('timed out', 'fixture failure');
+assert.equal(shown[1][0].ok, false);
+assert.equal(shown[1][1], null);
+
+// The upstream desktop widget stays independent of the fork's panel mode.
+// Repeated settings changes reuse the existing widget and destroy it once.
+const widgetSrc = source.match(/\n {4}_syncWidget\(\) \{\n[\s\S]*?\n {4}\}/);
+assert.ok(widgetSrc);
+let widgetCreates = 0;
+let widgetDestroys = 0;
+const WidgetExtension = runInNewContext(`(class { ${widgetSrc[0]} })`, {
+    DesktopWidget: class {
+        constructor() { widgetCreates++; }
+        destroy() { widgetDestroys++; }
+    },
+});
+const widgetExtension = new WidgetExtension();
+let wanted = false;
+Object.assign(widgetExtension, {
+    _settings: {get_boolean: () => wanted}, _widget: null,
+    dir: {get_child: () => '/fixture/icons'},
+});
+widgetExtension._syncWidget();
+wanted = true;
+widgetExtension._syncWidget();
+widgetExtension._syncWidget();
+assert.equal(widgetCreates, 1);
+wanted = false;
+widgetExtension._syncWidget();
+widgetExtension._syncWidget();
+assert.equal(widgetDestroys, 1);
+assert.equal(widgetExtension._widget, null);
 
 // Multiple indicators must not multiply the background API refresh timer.
 const apiTimerSrc = source.match(/\n {4}_restartApiTimer\(\) \{\n[\s\S]*?\n {4}\}/);

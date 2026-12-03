@@ -6,10 +6,11 @@ import MdiTune from "~icons/mdi/tune-variant";
 import { ScreenCrossLinkRow } from "@/components/Chrome";
 import { IconButton } from "@/components/IconButton";
 import { ProviderList } from "@/components/ProviderList";
+import { PopoverWidthControl } from "@/components/PopoverWidthControl";
 import { ShortcutRecorder } from "@/components/ShortcutRecorder";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import type { Card, Language, Layout, Payload } from "@/lib/types";
+import type { Card, Language, Layout, Payload, UpdateMode } from "@/lib/types";
 import { m } from "@/paraglide/messages.js";
 import { useI18n } from "@/lib/i18n";
 import { wheelScrollRef } from "@/lib/wheelScroll";
@@ -93,6 +94,8 @@ export function Settings({
   }
 
   const updateStatus = updateStatusLabel(payload, nowMs, language);
+  const linux = payload.os === "linux";
+  const updateModes: UpdateMode[] = linux ? ["notify", "off"] : ["auto", "notify", "off"];
 
   function onTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, current: SettingsTab) {
     const index = settingsTabs.findIndex(([name]) => name === current);
@@ -183,19 +186,17 @@ export function Settings({
             onChange={(minutes) => sendCommand("set-refresh", { minutes: Number(minutes) })}
           />
         </SettingRow>
-        <SettingRow hint={m.global_shortcut_hint()} label={m.global_shortcut()}>
-          <ShortcutRecorder
-            error={payload.shortcutError}
-            value={payload.shortcut}
-            os={payload.os}
-            onChange={(value) => sendCommand("set-shortcut", { value })}
-          />
-        </SettingRow>
-        {payload.shortcutError ? (
-          <div className="-mt-[var(--gap-stack)] px-[var(--card-pad)] pb-[var(--pad-control)] text-[length:var(--sz-badge)] text-meter-red">
-            {payload.shortcutError}
-          </div>
-        ) : null}
+        {!linux && <>
+          <SettingRow hint={m.global_shortcut_hint()} label={m.global_shortcut()}>
+            <ShortcutRecorder
+              error={payload.shortcutError}
+              value={payload.shortcut}
+              os={payload.os}
+              onChange={(value) => sendCommand("set-shortcut", { value })}
+            />
+          </SettingRow>
+          <SettingError text={payload.shortcutError} />
+        </>}
       </Section>
       </div>
       ) : null}
@@ -280,6 +281,19 @@ export function Settings({
             onChange={onPopoverStyle}
           />
         </SettingRow>
+        {payload.os !== "linux" && (
+          <>
+            <SettingRow hint={m.popover_width_hint()} label={m.popover_width()}>
+              <PopoverWidthControl
+                value={payload.popoverWidth}
+                original={payload.popoverWidthDefaults[layout.popoverStyle]}
+                error={payload.popoverWidthError}
+                onChange={(width) => sendCommand("set-popover-width", { width })}
+              />
+            </SettingRow>
+            <SettingError text={payload.popoverWidthError} />
+          </>
+        )}
         <SettingRow hint={m.time_format_hint()} label={m.time_format()}>
           <Picker
             options={[
@@ -333,14 +347,10 @@ export function Settings({
       {/* Native shows Updates under General only; Classic keeps it at the end of the page. */}
       {!native || tab === "general" ? (
       <Section title={m.updates()}>
-        <SettingRow hint={m.updates_hint()} label={m.updates()}>
+        <SettingRow hint={linux ? undefined : m.updates_hint()} label={m.updates()}>
           <Picker
-            options={[
-              ["auto", updateModeLabel("auto", language)],
-              ["notify", updateModeLabel("notify", language)],
-              ["off", updateModeLabel("off", language)],
-            ]}
-            value={payload.updates}
+            options={updateModes.map((mode) => [mode, updateModeLabel(mode, language)])}
+            value={linux && payload.updates === "auto" ? "notify" : payload.updates}
             onChange={(mode) => sendCommand("set-updates", { mode })}
           />
         </SettingRow>
@@ -396,6 +406,16 @@ function SettingRow({ children, hint, label }: SettingRowProps) {
       </span>
       <span className="min-w-[var(--gap-controls)] flex-1" />
       {children}
+    </div>
+  );
+}
+
+/** Why the host refused the setting in the row above; nothing when it did not. */
+function SettingError({ text }: { text: string }) {
+  if (!text) return null;
+  return (
+    <div className="-mt-[var(--gap-stack)] px-[var(--card-pad)] pb-[var(--pad-control)] text-[length:var(--sz-badge)] text-meter-red">
+      {text}
     </div>
   );
 }

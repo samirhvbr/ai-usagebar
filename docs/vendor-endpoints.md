@@ -18,6 +18,9 @@ defensive and includes opt-in live tests for catching response changes.
 | **Kimi** | `api.kimi.com\|.ai/coding/v1/usages` (undocumented; community-confirmed), plus `auth.kimi.com\|.ai/api/oauth/token` to refresh a Kimi Code CLI login | Weekly subscription quota + 5h rolling rate-limit window; newer accounts return a `usages` ratio map instead of the weekly block, and only the combined monthly pool (`limit_month_total`) is read from it | No — widget/TUI only; desktop protocol and marker parity are future work |
 | **MiniMax** | `api.minimax.io/v1/token_plan/remains` (official Token Plan quota route) | Token Plan rolling interval window + weekly, per model bucket (text, video) | No — widget/TUI only |
 | **Kilo** | `api.kilo.ai/api/profile/balance` (undocumented; extension-internal) | Remaining credit balance ($) | No — widget/TUI only |
+| **MartLLM** | [`api.martllm.com/v1/balance`](https://martllm.com/openapi.json) (documented) | Prepaid USD available, total and held; no quota window | No — synthetic response tests |
+| **Experiential Labs** | [`api.experientiallabs.ai/api/v1/credits`](https://docs.experientiallabs.ai/reference/openrouter-get-credits) (documented) | Wallet in USD; current shared Free core token pool or paid daily included-credit allowance when reported | No — synthetic response tests |
+| **Fireworks** | [`api.fireworks.ai/v1/accounts/{account_id}/billing/summary`](https://docs.fireworks.ai/api-reference/get-billing-summary) (documented) | Rated USD cost from top-level billing line items for the current UTC month; no balance or quota window. | No — synthetic response tests |
 | **Lyceum** | `api.lyceum.technology/api/v2/external/billing/credits` (documented) | Available USD balance and amount used; no percentage quota or reset window | No — widget/TUI only |
 | **Novita** | `api.novita.ai/openapi/v1/billing/balance/detail` (documented) | Remaining credit balance ($) | No — widget/TUI only |
 | **Synthetic** | `api.synthetic.new/v2/quotas` (documented) | Weekly regenerating credit budget: percent remaining + next regen tick | No — widget/TUI only |
@@ -26,12 +29,12 @@ defensive and includes opt-in live tests for catching response changes.
 | **SuperGrok** | `cli-chat-proxy.grok.com/v1/billing?format=credits` with the Grok CLI login's key — the call the official CLI makes for `/usage` — falling back to its `x.ai/billing` ACP extension; `grok.com` `ConsumerUiSvc/GetRemainingResets` for banked resets | Current weekly/monthly included-credit %, per-product slices (`GrokBuild` / `GrokChat` / `GrokImagine` / …), additional usage (`onDemandUsed` / `onDemandCap`) when non-zero, prepaid top-up balance, reset, banked resets + expiry. Not the docs.x.ai Management API. | No — widget/TUI only |
 | **Grok Bot** | `api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus` (Connect-RPC, POST `{}`; undocumented, captured from the desktop app) with the app's own OAuth session, refreshed at `api2.cursor.sh/oauth/token` | Weekly included-usage pool % + reset, plan label, on-demand eligibility flag | No — widget/TUI only; Linux (`~/.config/Grok Bot/sand-secrets.json`) and macOS (`~/Library/Application Support/Grok Bot/sand-secrets.json`) |
 | **Anthropic API** | `api.anthropic.com/v1/organizations/cost_report` (Admin API; documented) | Month-to-date spend ($, excludes Priority Tier), optional spend-vs-limit % | No — widget/TUI only |
-| **Google Antigravity** | A loopback RPC on the local Antigravity product's own port, discovered from `/proc` (Linux), `lsof` (macOS), or the process/TCP tables (Windows). When no product is running, or `agy` requires its undiscoverable CSRF token: `agy -p "/quota" --output-format json` when `agy` is installed (the CLI's own reading, at most every two minutes); otherwise `POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` (fallback `daily-cloudcode-pa.googleapis.com`) and `…:loadCodeAssist` for the plan (daily first), with the Google OAuth session Antigravity saved in the OS keyring or `~/.gemini/antigravity-cli/antigravity-oauth-token`, refreshed at `https://oauth2.googleapis.com/token` | Whichever quota windows the account reports — Gemini and Claude/GPT pools, 5-hour and weekly | Yes |
+| **Google Antigravity** | A loopback RPC on the local Antigravity product's own port, discovered from `/proc` (Linux), `lsof` (macOS), or the process/TCP tables (Windows). When no product is running, or `agy` requires its undiscoverable CSRF token: `agy -p "/quota" --output-format json` when `agy` is installed (the CLI's own reading, at most every two minutes); only when `[antigravity] oauth_fallback` is explicitly enabled, `POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` (fallback `daily-cloudcode-pa.googleapis.com`) and `…:loadCodeAssist` for the plan (daily first), with the Google OAuth session Antigravity saved in the OS keyring or `~/.gemini/antigravity-cli/antigravity-oauth-token`, refreshed at `https://oauth2.googleapis.com/token` | Whichever quota windows the account reports — Gemini and Claude/GPT pools, 5-hour and weekly | Yes |
 | **Cursor** | `cursor.com/api/usage-summary` (undocumented; the dashboard's own frontend), plus `POST api2.cursor.sh/aiserver.v1.DashboardService/GetClientVisibleCreditGrants` (Connect-RPC, body `{}`) for the spending-page credit balance | Two included-usage pools this billing cycle — Cursor Models (Auto/Composer) % and Other Models (named/API) % — plus plan, reset, on-demand spend/limit when available, and any visible credit grant (`$remaining/$total`, expiry). A failed grant call leaves the pools up | Yes |
 | **Kiro CLI** | `codewhisperer.<region>.amazonaws.com` `GetUsageLimits` (undocumented; the same call kiro-cli's own `/usage` slash command makes) | Single credit pool this cycle — used/limit/%, plan, reset | No — widget/TUI only |
-| **Nous Research** | `portal.nousresearch.com/api/oauth/account` (OAuth-authenticated Portal account response) | Subscription usage %, subscription credits, top-up/purchased credits, total usable credits, renewal | Yes |
+| **Nous Research** | `portal.nousresearch.com/api/oauth/account` (OAuth-authenticated Portal account response) | Rolling usage windows (today / week / month / large models) when the plan has them, otherwise subscription usage %; subscription credits, top-up/purchased credits, total usable credits, renewal | Yes |
 | **OpenCode Go** | `opencode.ai/zen/go/v1/usage` | Rolling, weekly, and monthly `percent` windows with absolute reset timestamps. The key comes from config/env, or read-only from the official OpenCode CLI's `auth.json` or OpenCode 2 `opencode.db` (active key/unexpired OAuth access token) | Yes |
-| **Command Code** | `api.commandcode.ai` `/alpha/billing/credits` + `/alpha/billing/subscriptions` (undocumented; the same calls the official `commandcode` CLI's `/usage` makes) | 5-hour and weekly rolling spend windows ($ used of $ cap), plan, and remaining monthly credits | No — widget/TUI only |
+| **Command Code** | `api.commandcode.ai` `/alpha/billing/credits` + `/alpha/billing/subscriptions` (undocumented; the same calls the official `commandcode` CLI's `/usage` makes) | 5-hour and weekly rolling spend, monthly plan spend derived from the monthly balance, and total remaining credits across monthly, purchased, and free pools | No — widget/TUI only |
 | **Ollama Cloud** | `ollama.com/api/balance` (documented) | Automatically detected monthly included credit balance/allowance ($), used %, billing reset and purchased credits, **or** legacy 5-hour session and weekly used % with resets; config-supplied plan label | No — widget/TUI only |
 | **OrcaRouter** | `api.orcarouter.ai/v1/dashboard/billing/{usage,subscription}` (one-api compatible; the structs are named verbatim in OrcaRouter's docs) | Credit card — cumulative spend (US cents on the wire), total credit limit, remaining, key expiry; unlimited keys report the `100000000` sentinel and render spend-only | No — widget/TUI only |
 | **Alibaba Cloud Model Studio** | Console gateway `POST https://{host}/cli/api.json?action={action}&product=sfm_bailian&api=zeldaHttp.apikeyMgr.%2Ftokenplan%2Fpersonal%2Fapi%2Fv2%2Fusage` (undocumented console gateway, reconstructed from the official open-source `bl` CLI), with the console session `bl auth login --console` stored in `~/.bailian/config.json`. Host×action by region×site: `bailian-cs.console.aliyun.com`/`bailian-cs.console.alibabacloud.com` + `BroadScopeAspnGateway` (cn-beijing), `modelstudio-cs.console.aliyun.com`/`bailian-singapore-cs.alibabacloud.com` + `IntlBroadScopeAspnGateway` (ap-southeast-1) | Token Plan 5-hour, weekly and monthly percentage windows with epoch-ms resets; an absent window is no-data (possibly unlimited), never 0%, and the monthly one declares no exact cycle length | No — widget/TUI only |
@@ -43,7 +46,11 @@ defensive and includes opt-in live tests for catching response changes.
 
 When Antigravity uses the Cloud Code fallback, the TUI labels the source
 `Google API`. The saved session may come from the OS keyring or
-the CLI token file.
+the CLI token file. If a local product's RPC listener confirms it requires a
+CSRF token it did not publish, a bare unauthorized reply from its own
+auxiliary listener does not prevent fallback. A separate product's auth
+failure, a rejection after sending a discovered token, or an explicit
+`ANTIGRAVITY_LS_ADDRESS` rejection still takes priority.
 
 
 ## Providers evaluated and not added
@@ -115,6 +122,78 @@ parsed and dropped, so it reaches neither the cache nor the screen.
 Neither is documented, and both are more fragile than the usage endpoints they
 accompany. Both fail quietly by design: a broken reset call leaves the rest of
 the vendor's snapshot exactly as it was.
+
+### Service status
+
+Five providers, on four status pages, have a public, unauthenticated JSON
+summary. For those, ai-usagebar reads what the page currently flags as abnormal
+and gives the provider's name the colour the page itself uses. No credential,
+account label or usage figure is sent: the request is a plain `GET` with an
+`Accept` header. `[ui] provider_status = false` turns it off: no status page is
+contacted and no entry carries an `incident`.
+
+| Provider | Endpoint | Components read |
+|---|---|---|
+| Claude | `GET status.claude.com/api/v2/summary.json` | `Claude Code`, `Claude API` |
+| Anthropic API | same request | `Claude API`, `Claude Console` |
+| Codex | `GET status.openai.com/api/v2/summary.json` | `Codex in ChatGPT Desktop`, `Login` |
+| Cursor | `GET status.x.ai/api/compat/summary.json` (where `status.cursor.com` redirects) | `IDE`, `Grok Build and Cursor: CLI`, `Grok Build and Cursor: cursor.com`, `Third-party Model Providers` |
+| GitHub Copilot | `GET www.githubstatus.com/api/v2/summary.json` | `Copilot`, `Copilot AI Model Providers` |
+
+Components are matched by name, one by one, never by fragment: each of these
+pages lists far more than one product, and a neighbour's trouble (claude.ai,
+Cowork, GitHub Actions) does not colour the provider. An open incident counts
+when it affects one of those components; an incident that names no component
+counts only when its title names the product, as whole words (`IDE`, not the
+"ide" in "identified"). OpenAI's page lists two components called `Login`, one
+for the API platform and one for ChatGPT, and its summary gives nothing to tell
+them apart, so either one marks Codex.
+
+A component renamed by its page stops matching and the mark silently goes
+away, which is the safe direction. `make status-pages-test` (and `make smoke`)
+run `status_page_components_live`, which checks every name against the live
+pages and fails naming the one that is gone. It stays out of `make test` and
+CI so the normal test gate remains offline and hermetic.
+
+The mark follows the status the page shows for the component, in Statuspage's
+own vocabulary and colours:
+
+| `severity` | Colour |
+|---|---|
+| `degraded_performance` | yellow |
+| `partial_outage` | orange |
+| `major_outage` | red |
+| `under_maintenance` | blue |
+
+The worst status among the provider's components wins. An open incident with
+none of the provider's components flagged (the page lists none for it, or
+already shows them operational again) contributes its declared impact on the
+same scale: `critical` red, `major` orange, `maintenance` blue, anything else
+yellow. A declared `none`, which the page draws in black, contributes nothing.
+The impact is not used otherwise, because it is often higher than what the page
+shows for the component. The title is the open incident's name, or the
+component and its status when no open incident for it flags anything.
+
+`url` is the status page's own address, a constant of the build, not a link
+taken from the response: the page shows its open incident first, and what a
+click opens never depends on the page's text.
+
+The response is cached on disk for 5 minutes per status page, shared by every
+account of that provider, and accounts refreshing together share one request.
+The request has its own 4-second timeout and overlaps the usage requests
+instead of following them: the TUI shows each result as it arrives, and a
+report asks every page at once while it takes the usage readings, so it waits
+only for the slower of the two and pages that do not answer cost it one
+timeout between them. A failed request is recorded on disk and not repeated for
+5 minutes, by any process, so an unreachable status page costs one timeout and
+not one per `usage --json` run. While that lasts the provider has no mark: an
+older cached answer is never shown in its place. The key check the tray runs
+after a key is saved asks no status page.
+
+An unreachable status page, a non-2xx answer or a body that does not parse all
+mean "no mark", never "all clear": the absence of a mark is not a claim that
+the provider is healthy. Every other provider has no status source here and is
+never marked.
 
 ## Run the live tests
 

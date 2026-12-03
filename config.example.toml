@@ -5,6 +5,24 @@
 # file (`chmod 600 ~/.config/ai-usagebar/config.toml`). Otherwise env vars
 # are the safer choice.
 
+# API keys can also live in the macOS login Keychain instead of the env or
+# the file: map a vendor (or a named account "vendor.label") to the service
+# name of a generic-password item you created, e.g.
+#   security add-generic-password -a "$USER" -s MyZaiKey -w
+# The item is looked up by that service name and by the account "$USER", so
+# create it with -a "$USER" as above. The service name is stored here in
+# plaintext; only the key stays in the Keychain. Checked only after the env
+# var and any inline api_key miss. If the entry is set and the item is
+# missing, locked or denied, the error names the Keychain item.
+# Served sections: anthropic_api, zai, openrouter, deepseek, deepinfra, kilo,
+# novita, moonshot, grok, minimax, orcarouter, lyceum, synthetic, deeprelay,
+# mistral. An entry for any other section is a config error.
+# macOS only. On other platforms an entry is validated but never read, and
+# it does not mark the vendor as configured.
+[keychain]
+# zai = "MyZaiKey"
+# "openrouter.work" = "MyWorkKey"
+
 [ui]
 # Which vendor the widget shows when `--vendor` is omitted, AND which tab
 # is selected when the TUI opens. Comment out to default to Anthropic.
@@ -24,6 +42,19 @@
 # Presentation of vendor tab navigation: sidebar (vertical box) | navbar (top strip) | none (hidden).
 # Default sidebar (falls back to navbar on narrow terminals).
 # vendor_box = "sidebar"
+# Colour a provider's name when its official status page flags one of its
+# components (Claude, Anthropic API, Codex, Cursor, GitHub Copilot). The check
+# is one unauthenticated GET per status page every 5 minutes; false turns it
+# off, and no status page is contacted. Default true.
+# provider_status = true
+# Accounts to turn off one by one, by the id `ai-usagebar usage --json` gives
+# each entry: "<vendor>" for a default account, "<vendor>@<label>" for a named
+# one, "custom:<group>@<account>" for a grouped [[custom]] source. A listed
+# account is left out of the TUI and the report and is not fetched; its config
+# block, credentials and cache stay untouched. An id that matches no account
+# does nothing. The TUI Settings overlay edits this list (Accounts section).
+# For a provider with only its default account, use its own `enabled` switch.
+# hidden_accounts = ["openai@personal", "custom:example@work"]
 
 # Custom providers: any HTTP endpoint that answers a GET with a JSON document,
 # authenticated with a static token. One [[custom]] table per provider; each
@@ -39,6 +70,8 @@
 # short_name = "myt"             # exactly 3 lowercase letters; unique across all vendors
 # brand = "deepseek"             # optional built-in slug for supported UIs;
 #                                # unset keeps the short_name tag
+# group = "gemini"               # optional service group slug (set together with `account`)
+# account = "personal"           # groups entries sharing `group` into account tabs (`custom:<group>@<account>`)
 # enabled = true
 # url = "https://api.example.com/v1/usage"  # https:// unless allow_http; no user:pass@
 # allow_http = false             # permit http:// (localhost / LAN only)
@@ -67,9 +100,47 @@
 # Muse Code subscription quota is now a native provider: see [muse-code]
 # below and docs/muse-code.md. Legacy custom counters may retain id = "muse"
 # and short_name = "mus"; the native provider uses "muse-code" / "msc".
+#
+# Recipe: accounts signed in inside WSL, shown by the Windows tray. The Linux
+# ai-usagebar inside WSL shares selected quota figures on loopback, keyed by
+# entry ID, group, window length and label; windows/README.md ("Accounts signed in inside
+# WSL") has that half and the limits. One [[custom]] per account; entries
+# that share `group` and `name` become account tabs:
+# [[custom]]
+# id = "wsl-codex-work"
+# name = "Codex (WSL)"
+# short_name = "wcw"             # unique per entry, inside a group too
+# brand = "openai"
+# group = "wsl-codex"
+# account = "work"
+# enabled = true
+# url = "http://localhost:8765/usage.json"
+# allow_http = true              # loopback only
+# api_key_env = ""
+# api_key = "local"              # [[custom]] needs one; a static file server ignores it
+# plan_path = "/entries/openai@work/plan"
+# cache_ttl_secs = 120
+# [[custom.metrics]]
+# label = "Codex 5h"
+# percent = "/entries/openai@work/metrics/ungrouped/18000/Codex 5h/percent"
+# resets_at = "/entries/openai@work/metrics/ungrouped/18000/Codex 5h/reset_at"
+# window_secs = 18000
+# [[custom.metrics]]
+# label = "Codex weekly"
+# percent = "/entries/openai@work/metrics/ungrouped/604800/Codex weekly/percent"
+# resets_at = "/entries/openai@work/metrics/ungrouped/604800/Codex weekly/reset_at"
+# window_secs = 604800
+# [[custom.texts]]
+# label = "Stale in WSL"
+# value = "/entries/openai@work/stale"
+# [[custom.texts]]
+# label = "Published"
+# value = "/published_at"
 
-# Windows/macOS tray. The macOS menu bar also writes its options here from the
-# popover Settings → Menu Bar.
+# Windows/macOS tray, and the opt-in Linux tray (`--features linux-tray`). The
+# macOS menu bar also writes its options here from the popover Settings → Menu Bar.
+# The Linux tray reads refresh_minutes; it has no global shortcut and no
+# self-update yet.
 # [tray]
 # Global shortcut that opens and closes the popover from any window.
 # Ctrl / Alt / Win plus a key; Shift may be added. Omit for none. On macOS the
@@ -79,6 +150,18 @@
 # How often the tray re-reads every provider: 1, 5, 10, 15, 30 or 60 minutes; the panel's
 # Refresh button is always immediate.
 # refresh_minutes = 5
+# Windows/macOS popover width in logical points, for the active style. Omit it and
+# each style keeps its own width: Classic 300 on Windows and 320 on macOS,
+# Native 390. A set value is held to three quarters and three times that width,
+# and to the screen. Settings → Appearance → Popover Width writes it and applies at
+# once; its reset arrow removes the key. A hand edit applies on the next start.
+# width = 350
+# Linux tray on Hyprland: absolute path of the `hyprctl` used to place the
+# popover, including the cursor read at a click. Default "/usr/bin/hyprctl"
+# when absent; `~` is expanded. It is never searched on PATH: a missing file
+# leaves the popover where the compositor puts it, and an empty or relative
+# value makes the config invalid on Linux (the tray then runs on defaults).
+# hyprctl_binary = "/usr/bin/hyprctl"
 # New releases: auto (download, verify and restart unattended) | notify
 # (banner with an Install button; default) | off (no background checks).
 # updates = "notify"
@@ -148,6 +231,14 @@ enabled = true
 # above — otherwise you get an extra tab for the ambient ~/.claude / Keychain
 # login. Default true; ignored when there are no named accounts.
 # show_default_account = false
+# Name the default (unnamed) Claude account so its tab and report row read
+# `Claude · home` the way a named account's does (TUI and `usage --json`
+# `display_name`, read by GNOME, KDE, Omarchy and the tray popovers; plain
+# `usage` keeps the machine `name` and the macOS menu bar does not apply it).
+# Display only: credentials, cache, ids and `--account` selection are unchanged.
+# One line, no control characters, and not equal to an [[anthropic.accounts]]
+# label. Unset or blank keeps `Claude`.
+# default_label = "home"
 # Where the Claude *Desktop app*'s saved accounts live, for `account switch`.
 # Defaults to the store claude-acc creates (https://github.com/ohmaseclaro/claude-acc);
 # unrelated to accounts_dir above, which is the `claude` CLI's own accounts.
@@ -219,9 +310,9 @@ enabled = true
 # Set GITHUB_COPILOT_TOKEN only as an optional explicit environment override.
 # In Omarchy Settings, select GitHub Copilot as Primary Provider to enable it.
 enabled = false
-# Path to the official GitHub CLI. Unset looks `gh` up on PATH, which is how it
-# is normally installed; set this to pin the executable that runs on every
-# refresh.
+# Path to the official GitHub CLI. Unset checks PATH, then the standard
+# Homebrew locations on macOS. Set this to pin an executable (no fallback),
+# including for a custom install path.
 # gh_binary = "/usr/bin/gh"
 # Several GitHub accounts, each with its own Copilot plan. `gh` already keeps
 # more than one login for a host; these entries just name them, so ai-usagebar
@@ -511,9 +602,7 @@ enabled = false
 enabled = false
 # With no local product — or when `agy` cannot supply its CSRF token — quota
 # comes from `agy` itself when it is installed (`agy -p "/quota"`, at most every
-# two minutes), and otherwise from Google's Cloud Code API using the session
-# Antigravity saved in the OS keyring or in
-# `~/.gemini/antigravity-cli/antigravity-oauth-token`.
+# two minutes). Otherwise the last usable reading is shown as stale.
 # By default `agy` is discovered on PATH and in ~/.local/bin. Pin the exact
 # executable when the refresh process must not trust the ambient PATH:
 # agy_binary = "~/.local/bin/agy"
@@ -529,6 +618,15 @@ enabled = false
 # effect on Windows, where the IDE's server cannot be told apart on disk.
 # Default: true.
 # ide_language_server = false
+# Set to true to opt in to falling back to Google's Cloud Code API using the
+# saved OAuth session (`cloudcode-pa.googleapis.com` and OAuth token refresh)
+# when no local source answers. Disabled by default so only local/official
+# sources are used (status line, loopback `language_server` RPC, and
+# `agy -p "/quota"`). When disabled and no local source answers, the last
+# cached reading is kept stale if available. Google restricts direct use of
+# these credentials in third-party software. Leave disabled unless your
+# agreement with Google expressly permits it. Default: false.
+# oauth_fallback = false
 
 # Cursor. No API key: usage is read from the session token the Cursor IDE
 # already wrote to its own local state database after you signed in there —
@@ -724,6 +822,25 @@ enabled = false
 enabled = false
 api_key_env = "DEEPRELAY_API_KEY"   # checked first; if set + non-empty, used
 # api_key = "deeprelay_live_..."     # fallback; chmod 600 the file if you use it
+
+[martllm]
+# Prepaid USD balance from https://api.martllm.com/v1/balance.
+enabled = false
+api_key_env = "MARTLLM_API_KEY"
+# api_key = "..."             # inline fallback; chmod 600 the file if used
+
+[explabs]
+# Wallet and reported daily plan usage from Experiential Labs' credits API.
+enabled = false
+api_key_env = "EXPLABS_API_KEY"
+# api_key = "..."             # inline fallback; chmod 600 the file if used
+
+[fireworks]
+# Rated USD cost for the current UTC month, not a quota or wallet balance.
+enabled = false
+# account_id = "my-account"  # account ID from the Fireworks console
+api_key_env = "FIREWORKS_API_KEY"
+# api_key = "..."             # inline fallback; chmod 600 the file if used
 
 [mistral]
 # Disabled by default — enable once you've set a key. Reads the monthly API

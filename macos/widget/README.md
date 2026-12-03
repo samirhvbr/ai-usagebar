@@ -164,7 +164,8 @@ the containing app instead.
 
 The aggregate runner checks the model, publisher, packaging, extension
 compilation, and linked bootstrap entry point without a certificate; the macOS
-CI job runs it too. Packaging
+CI job runs it too. Test executables use a temporary Foundation home and a
+minimal environment so local settings cannot change their fixtures. Packaging
 tests use synthetic binaries and temporary directories; they never invoke a
 signing key or read real settings. The production extension uses
 the `com.apple.widgetkit-extension` extension point from Apple's Xcode

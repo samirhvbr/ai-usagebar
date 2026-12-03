@@ -28,12 +28,25 @@ and Claude & GPT OSS), each carrying its own 5-hour and weekly window. The menu
 shows the report's `Session` and `Weekly` headings with one row per pool, and
 the **top bar** draws one segment per pool per window — see [Two-pool vendors](#two-pool-vendors).
 Quota comes from whichever Antigravity product is running locally (the app, the
-IDE, or an interactive `agy` session); with all of them closed the extension
-shows the last cached figures, then an error once those age out.
+IDE, or an interactive `agy` session). When no local server is found, or a
+running `agy` cannot be queried, the binary falls back to the Google session
+Antigravity saved at sign-in: it asks `agy -p "/quota"` first when `agy` is
+installed, keeps `agy`'s last reading (marked stale) when `agy` does not
+answer. Direct Cloud Code requests are disabled by default. A product that
+is running but signed out reports its own sign-in error
+instead. For other failures, the extension can show the last cached figures
+until they age out.
+
+The click menu can also list one Antigravity entry per account, from the
+[`agy` status-line integration](../README.md#multiple-antigravity-cli-accounts-macos-and-linux).
+Each of those entries is refreshed only by a local product or by `agy` signed
+in as that account; that path never contacts Cloud Code, and the status-line snapshot
+stands when neither answers.
 
 ## Requirements
 
-- GNOME Shell **45–51** (ESM extensions).
+- GNOME Shell **45–51** (ESM extensions). For GNOME Shell 42–44 use the
+  [legacy frontend](../gnome-extension-legacy/README.md).
 - The `ai-usagebar` binary on `PATH` (or `~/.cargo/bin`, or set an explicit
   path in preferences). Install it with `cargo install ai-usagebar` or from
   the AUR — see the [main README](../README.md).
@@ -76,9 +89,47 @@ mkdir -p "$DEST" && cp -r * "$DEST"/      # or: ln -s "$PWD" "$DEST"
 | Binary path | auto | empty = `PATH` then `~/.cargo/bin` |
 | Panel area | `right` | `right` = next to network/clock; also `center`/`left` |
 | Panel index | 0 | order within the area (0 = leftmost) |
-| Provider summary | bars and values | Menu only. Choose values only to hide the metric bars. |
-| Show provider icons | on | Menu only. Controls the selected provider's symbolic mark; providers without an asset omit it. |
-| Compact spacing | off | Menu only. Reduces panel and metric spacing without hiding data. |
+| Show desktop widget | off | usage card on the desktop; see [Desktop widget](#desktop-widget) |
+| Providers (widget) | all | comma-separated report ids, e.g. `anthropic,openai`; drawn in this order |
+| Show details (widget) | off | credits and other non-quota rows |
+| Corner | top right | corner of the primary monitor's work area |
+| Horizontal / vertical margin | 32 | distance from that corner, bounded by the monitor's work area |
+| Provider summary | bars and values | Menu and widget. Choose values only to hide the metric bars. |
+| Show provider icons | on | Menu and widget. Shows the selected provider's mark when available. |
+| Compact spacing | off | Menu and widget. Reduces spacing without hiding data. |
+
+## Desktop widget
+
+### Fork compatibility
+
+Saved `panel-entries` selections retain the fork's single aggregate panel,
+including named accounts such as `anthropic@work`. An empty selection uses
+the upstream per-provider indicators. The dark menu and **Status das APIs**
+section remain available, with only the first indicator owning the background
+API-status refresh timer. Opening or refreshing an aggregate menu requests one
+report, including the upstream trend data when supported by the CLI.
+
+The desktop widget is independent of that selection and remains off by default.
+It uses its own upstream report refresh, without creating another API-status
+timer. The GNOME 42–44 legacy frontend retains upstream behavior; the fork's
+aggregate-panel and API-status customizations apply only to GNOME 45–51.
+
+### Upstream desktop behavior
+
+Optional and off by default: switch on **Show desktop widget** in preferences.
+It draws a card on the desktop of the primary monitor with the same provider
+tabs, header, refresh and settings buttons and metric rows as the click menu, in
+a denser layout. It works with or without top-bar indicators.
+
+- It sits above the wallpaper and desktop-icon windows and below every other
+  window. Icons under the card cannot be clicked; move it to another corner.
+- Credits and other rows that are not quotas are hidden unless **Show details**
+  is on. Quota rows keep their window and group labels. Providers without
+  quota metrics still show their rows.
+- It runs `ai-usagebar usage --json` at the refresh interval, including while
+  windows cover it. It does not request `--trend`, so it adds no samples.
+- The card has its own dark background. Bar colours, icons, summary style
+  and compact spacing follow the menu settings.
 
 ## How it renders
 
@@ -126,6 +177,12 @@ and followed by `↓` (more than 10 points under), `→` (within 10 under), or
 `↑` (ahead). Menu fills use the report's severity; countdowns use the absolute
 reset time. The panel's final `__aiub_end__` literal receives any stale suffix
 so that the preceding elapsed field remains numeric.
+
+For a fresh, active quota with an exact window length, the menu can show
+`on pace for X%`. The trend line appears after three recent samples.
+The extension requests `usage --json --trend` only when refreshing an open
+menu; it does not poll for history while closed. Older binaries still show
+the normal report menu.
 
 Both subprocesses are spawned **asynchronously** (`Gio.Subprocess` +
 `communicate_utf8_async`) so it never blocks the shell, and all timers /

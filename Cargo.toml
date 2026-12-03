@@ -1,6 +1,6 @@
 [package]
 name = "ai-usagebar"
-version = "1.51.0"
+version = "1.57.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"
@@ -47,6 +47,18 @@ path = "src/bin/ai-usagebar-tui.rs"
 name = "ai-usagebar-tray"
 path = "src/bin/ai-usagebar-tray.rs"
 
+# The Linux system-tray host lands behind an opt-in feature: builds without it
+# (AUR, Nix, CI, Waybar/GNOME/KDE) must not pull GTK/WebKit at all.
+[features]
+linux-tray = [
+    "dep:tao",
+    "dep:wry",
+    "dep:tray-icon",
+    "dep:gtk",
+    "dep:gdk",
+    "dep:gdk-pixbuf",
+]
+
 [dependencies]
 tokio = { version = "1", features = ["rt", "macros", "time", "fs", "process", "signal", "io-util"] }
 reqwest = { version = "0.12", features = ["json", "rustls-tls", "rustls-tls-native-roots"], default-features = false }
@@ -85,7 +97,7 @@ ratatui-bubbletea-theme = "0.2"
 # the OAuth token the Cursor IDE already wrote there. "bundled" statically
 # links SQLite via cc, so no system libsqlite3-dev is required — keeping the
 # AUR source build's hermeticity (see CLAUDE.md's release checklist).
-rusqlite = { version = "0.41", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 unicode-width = "0.2"
 getrandom = "0.4.3"
 # Official Model Context Protocol SDK. Only the local stdio server surface is
@@ -96,12 +108,24 @@ schemars = "1.2.3"
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+tao = { version = "0.37", optional = true }
+wry = { version = "0.57", optional = true }
+tray-icon = { version = "0.26.1", default-features = false, features = [
+    "ksni",
+], optional = true }
+# Clipboard (text and PNG) goes through GTK on the main thread. Same 0.18 line
+# tao/wry already lock, so no second GTK in the graph.
+gtk = { version = "0.18", optional = true }
+gdk = { version = "0.18", optional = true }
+gdk-pixbuf = { version = "0.18", optional = true }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # Same tray popover host as Windows: NSStatusItem + WKWebView.
 tao = "0.37"
 wry = "0.57"
 tray-icon = "0.26.1"
-global-hotkey = "0.9"
+global-hotkey = "0.10"
 objc2 = "0.6"
 objc2-foundation = "0.3"
 block2 = "0.6"
@@ -127,6 +151,7 @@ objc2-app-kit = { version = "0.3.2", features = [
     "NSResponder",
     "NSScreen",
     "NSStatusBarButton",
+    "NSStatusItem",
     "NSView",
     "NSVisualEffectView",
     "NSWindow",
@@ -166,7 +191,7 @@ wry = "0.57"
 tray-icon = "0.26.1"
 # Global toggle shortcut for the popover: owns a message-only window and
 # delivers WM_HOTKEY on the event-loop thread, the same pattern tray-icon uses.
-global-hotkey = "0.9"
+global-hotkey = "0.10"
 
 [dev-dependencies]
 mockito = "1"
@@ -174,7 +199,18 @@ insta = { version = "1", features = ["json"] }
 pretty_assertions = "1"
 tempfile = "3"
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[profile.ci-test]
+inherits = "release"
+lto = "off"
+codegen-units = 16

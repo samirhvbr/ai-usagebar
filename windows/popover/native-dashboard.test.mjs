@@ -412,6 +412,40 @@ try {
   assert.doesNotMatch(menuEnglish, /Usage Window|Focused Provider|Highest consumption/);
   const preferences = settingsTab('preferences');
   assert.match(preferences, /Aparência/);
+  // Popover Width sits under Appearance in both styles. With no `[tray] width` it shows the
+  // style's own width, and its limits are three quarters and three times that width.
+  assert.match(preferences, /Largura do popover/);
+  assert.match(preferences, /role="spinbutton"/);
+  assert.match(preferences, /aria-valuemin="293"/);
+  assert.match(preferences, /aria-valuemax="1170"/);
+  assert.match(preferences, /aria-valuenow="390"/);
+  assert.match(preferences, /Restaurar largura original/);
+  assert.match(preferences, /Aumentar largura/);
+  assert.match(preferences, /Diminuir largura/);
+  const widthPreferences = (payload, popoverStyle = 'native') => settingsTab('preferences', {
+    ...settingsProps,
+    layout: { ...emptyLayout(), popoverStyle },
+    payload: { ...settingsPayload, ...payload },
+  });
+  assert.match(widthPreferences({ popoverWidth: 337 }), /aria-valuenow="337"/);
+  assert.doesNotMatch(widthPreferences({ os: 'linux' }), /Largura do popover|role="spinbutton"/);
+  // A stored width outside the active style's limits is shown at the limit, as the host draws it.
+  assert.match(widthPreferences({ popoverWidth: 100 }), /aria-valuenow="293"/);
+  // So is a hand-edited 0, and the reset arrow stays enabled: the key is set.
+  const zeroWidth = widthPreferences({ popoverWidth: 0 });
+  assert.match(zeroWidth, /aria-valuenow="293"/);
+  assert.doesNotMatch(zeroWidth, /class="popover-width-reset"[^>]*disabled/);
+  assert.match(preferences, /class="popover-width-reset"[^>]*disabled/);
+  const classicWidth = widthPreferences({}, 'classic');
+  assert.match(classicWidth, /Largura do popover/);
+  assert.match(classicWidth, /aria-valuemin="225"/);
+  assert.match(classicWidth, /aria-valuemax="900"/);
+  assert.match(classicWidth, /aria-valuenow="300"/);
+  // A refused save is said under the row, not only inside the hover hint.
+  assert.doesNotMatch(preferences, /aria-invalid/);
+  const refusedWidth = widthPreferences({ popoverWidthError: 'Could not save the popover width.' });
+  assert.match(refusedWidth, /Could not save the popover width\./);
+  assert.match(refusedWidth, /aria-invalid="true"/);
   assert.match(preferences, /Exibição do uso/);
   assert.match(preferences, /Meta de uso/);
   assert.doesNotMatch(preferences, /Barra de menus/);
@@ -420,6 +454,12 @@ try {
     payload: { ...emptyPayload(''), os: 'windows' },
   });
   assert.equal((windowsNative.match(/role="tab"/g) || []).length, 3);
+  const linuxGeneral = settingsTab('general', {
+    ...settingsProps,
+    payload: { ...settingsPayload, os: 'linux', updates: 'auto', shortcut: 'Ctrl+U' },
+  });
+  assert.doesNotMatch(linuxGeneral, /Atalho global|Ctrl\+U/);
+  assert.match(linuxGeneral, /Avisar/);
   const macClassic = settingsTab('general', {
     ...settingsProps,
     layout: { ...emptyLayout(), popoverStyle: 'classic' },
@@ -671,6 +711,12 @@ try {
   const keyNoAnswer = keyView({ noAnswer: true });
   assert.match(keyNoAnswer, /No answer from Z\.AI yet/);
   assert.doesNotMatch(keyNoAnswer, /<input[^>]*\sdisabled=""/);
+  // The Keychain hint exists on macOS only: an info mark beside the storage
+  // note, its tooltip naming the kc: form; other platforms render none.
+  assert.doesNotMatch(keyIdle, /kc:MyZaiKey/);
+  const keyMac = keyView({ os: 'macos' });
+  assert.match(keyMac, /role="img" aria-label="[^"]*kc:MyZaiKey/);
+  assert.doesNotMatch(keyView({ os: 'windows' }), /kc:MyZaiKey/);
   // Closed renders nothing.
   assert.equal(renderToStaticMarkup(React.createElement(LanguageProvider, { language: 'en' },
     React.createElement(ApiKeyDialog, { provider: null, keyCheck: null, nowMs: 1, onClose() {} }))), '');
@@ -746,6 +792,7 @@ try {
   const deviceOff = signInView({ phase: 'unavailable', reason: 'device-off' });
   assert.match(deviceOff, /Device sign-in is off for this account\. Turn it on in ChatGPT(?:'|&#x27;)s security settings/);
   assert.match(deviceOff, /<button[^>]*>.*?Use the terminal<\/button>/s);
+  assert.doesNotMatch(signInView({ phase: 'unavailable', reason: 'device-off', onTerminal: undefined }), /Use the terminal/);
   assert.doesNotMatch(deviceOff, /data-variant="primary"/);
   assert.match(signInView({ phase: 'unavailable', reason: 'cli-missing' }), /Codex(?:'|&#x27;)s command-line tool isn(?:'|&#x27;)t installed here/);
   assert.match(signInView({ phase: 'unavailable', reason: 'custom-path' }), /config\.toml points Codex at a login file of its own/);
@@ -802,6 +849,26 @@ try {
       }))));
   iconButtonTag(hintCard({ dismissTitle: 'Close this notice' }), 'Close this notice');
   iconButtonTag(hintCard({}), 'Dismiss');
+  // Active incident indicator colors the provider name and renders an accessible alert badge.
+  const incidentCard = {
+    ...card,
+    incident: { severity: 'partial_outage', title: 'Claude API outage', url: 'https://status.claude.com/' },
+  };
+  const incidentSection = sectionMarkup(emptyLayout(), 'en', incidentCard);
+  assert.match(incidentSection, /data-incident="partial_outage"/);
+  assert.match(incidentSection, /text-incident-orange[^>]*>Claude</);
+  assert.match(incidentSection, /aria-label="Active incident: Claude API outage"/);
+  const incidentNative = renderToStaticMarkup(React.createElement(TooltipProvider, {},
+    React.createElement(LanguageProvider, { language: 'en' },
+      React.createElement(NativeDashboard, {
+        cards: [incidentCard], hint: false, layout: { ...emptyLayout(), popoverStyle: 'native' }, nowMs, payload,
+        onCustomizeProvider() {}, onDismissHint() {}, onOpenCustomize() {}, onOpenSettings() {},
+        onRowAction() {}, onRowMenuOpenChange() {}, onSwitchAccount() {},
+        onToggleCollapse() {}, onToggleShowAs() {},
+      }))));
+  assert.match(incidentNative, /class="native-tab" data-active="true" data-incident="partial_outage"/);
+  // The tab strip shows the incident as a colour; its accessible name has to say it too.
+  assert.match(incidentNative, /aria-label="Claude[^"]*, Active incident: Claude API outage"[^>]*class="native-tab"/);
   console.log('native dashboard: ok');
 } finally {
   await server.close();

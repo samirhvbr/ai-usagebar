@@ -212,6 +212,11 @@ account from that default slot while its own slot is empty, which is exactly
 what the switch leaves behind, so a rotating refresh token is never live in
 two places.
 
+The active login is matched by its account and its organization. One person
+signed into two organizations, such as a personal plan and a team seat, has
+two logins, so each can be its own label and a switch moves each credential to
+its own slot.
+
 A `CLAUDE_CONFIG_DIR` layout is the other case. There every directory keeps its
 own live login, and two of them can hold the *same* account, which is what the
 active-account marker records. An account whose own slot still holds a
@@ -245,7 +250,12 @@ This writes only the identity marker in the new account's directory. The
 credential stays in the default slot, and the first switch away from `main`
 saves it into `main`'s own slot like any other outgoing login. With every
 account named, `[anthropic] show_default_account = false` drops the extra
-unnamed tab.
+unnamed tab. To keep it and name it instead, set `[anthropic] default_label =
+"home"`: the unnamed account then reads `Claude · home` in the TUI and in
+`usage --json` (`display_name`, read by GNOME, KDE, Omarchy and the tray
+popovers). Plain `ai-usagebar usage` keeps the machine `name` (`anthropic`),
+and the macOS menu bar does not apply it yet. It is display only, a single
+line, and must not equal an `[[anthropic.accounts]]` label.
 
 ### Switch Codex
 

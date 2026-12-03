@@ -1,9 +1,17 @@
 # Configuration reference
 
-The config file is `~/.config/ai-usagebar/config.toml`. All fields are optional.
-Claude, Codex, Z.AI, and OpenRouter are enabled by default; other providers are
-opt-in. The commented example shows the defaults and provider-specific
-settings.
+The config file is `$XDG_CONFIG_HOME/ai-usagebar/config.toml` on Linux
+(`~/.config/ai-usagebar/config.toml` when `XDG_CONFIG_HOME` is unset) and
+`~/Library/Application Support/ai-usagebar/config.toml` on macOS. If that file
+does not exist, an existing `~/.config/ai-usagebar/config.toml` is read
+instead; it is never moved. On Windows, use
+`%APPDATA%\ai-usagebar\config\config.toml`. All fields are optional.
+Claude, Codex, Z.AI, and
+OpenRouter are enabled by default; other providers are opt-in. The commented
+example shows the defaults and provider-specific settings.
+
+For Antigravity credentials and supported integrations, see
+[Google's Antigravity FAQ](https://antigravity.google/docs/faq).
 
 Muse Code subscription quotas use the official CLI's existing file-based
 OAuth login. Enable `[muse-code] enabled = true`, optionally with a
@@ -36,7 +44,7 @@ you make while the check is running.
 #                         # | zai | openrouter | deepseek | deepinfra | kimi | kilo | novita
 #                         # | moonshot | grok | supergrok | grokbot | antigravity | cursor
 #                         # | minimax | kiro | nous | opencode-go | commandcode
-#                         # | orcarouter | modelstudio | lyceum | devin | cline | muse-code | droid
+#                         # | orcarouter | modelstudio | lyceum | martllm | explabs | fireworks | devin | cline | muse-code | droid
 #                         # | synthetic | mistral
 # Which vendors the Overview lists, in this order. The TUI tab bar leads with
 # the same list; enabled vendors left off it follow in the canonical order.
@@ -45,6 +53,23 @@ you make while the check is running.
 # `usage --json` includes `overview_vendors` only when this is set, so a
 # frontend can order cards without reading this file.
 # overview_vendors = ["anthropic", "openai", "supergrok"]
+# Colour a provider's name when its official status page flags one of its
+# components. false contacts no status page. Default true; see
+# vendor-endpoints.md, "Service status".
+# provider_status = true
+# Accounts turned off one by one, by `usage --json` entry id. A listed account
+# is not shown and not fetched; see "Turning one account off" below.
+# hidden_accounts = ["openai@personal", "custom:example@work"]
+
+[tray]
+# The opt-in Linux tray (`--features linux-tray`) places the popover on
+# Hyprland through `hyprctl`, including the cursor read at a click. This is
+# that executable's absolute path; `~` is expanded, and it is never searched
+# on PATH. With no key it is `/usr/bin/hyprctl`, as before. A path that does
+# not exist simply leaves placement to the compositor; an empty or relative
+# value is refused at load on Linux, and the tray falls back to
+# its defaults (the reason goes to its stderr).
+# hyprctl_binary = "/usr/bin/hyprctl"
 
 [context]
 enabled = false           # opt in, then press c in ai-usagebar-tui
@@ -95,6 +120,16 @@ enabled = false           # opt in after `gh auth login --web`
 enabled = true
 api_key_env = "ZAI_API_KEY"
 # api_key = "..."          # used if ZAI_API_KEY is unset; chmod 600 the file!
+# On macOS the key can instead stay in the login Keychain. Name its service
+# in the top-level [keychain] table (`zai` here, or `"zai.work"` for a named
+# account). It is checked after ZAI_API_KEY and the inline api_key:
+#   [keychain]
+#   zai = "MyZaiKey"
+# Create the item with `security add-generic-password -a "$USER" -s MyZaiKey -w`.
+# It is read by service name and by the account "$USER". The service name
+# is stored in this file in plaintext; only the key stays in the Keychain.
+# The popover's Add Key dialog accepts the same reference: type
+# kc:MyZaiKey in the field and an accepted check writes the entry.
 # plan_tier = "lite"       # lite | pro | max — display-only
 
 [openrouter]
@@ -170,14 +205,32 @@ api_key_env = "LYCEUM_API_KEY"
 # api_key_env = "LYCEUM_WORK_API_KEY"
 # api_key = "..."
 
+[martllm]
+enabled = true              # disabled by default; enable after setting a key
+api_key_env = "MARTLLM_API_KEY"
+# api_key = "..."           # inline fallback; chmod 600 the file if used
+
+[fireworks]
+enabled = true              # disabled by default
+account_id = "my-account"    # explicit account ID from the Fireworks console
+api_key_env = "FIREWORKS_API_KEY"
+# api_key = "..."           # inline fallback; chmod 600 the file if used
+# Rated USD cost so far in the current UTC month. Not an available balance.
+
 [orcarouter]
 enabled = true             # disabled by default; enable once you add an API key
 api_key_env = "ORCAROUTER_API_KEY"
 # api_key = "sk-orca-..."  # used if ORCAROUTER_API_KEY is unset; chmod 600 the file!
 
+[explabs]
+enabled = false            # opt in with an Experiential Labs API key
+api_key_env = "EXPLABS_API_KEY"
+# api_key = "..."          # inline fallback; chmod 600 the file if used
+# Shows the wallet and daily Free core tokens or paid included credits when reported.
+
 [ollama]
 # Disabled by default; enable after minting a key at
-# https://ollama.com/settings/keys (Bearer for https://ollama.com/api/usage).
+# https://ollama.com/settings/keys (Bearer for https://ollama.com/api/balance).
 enabled = true
 api_key_env = "OLLAMA_API_KEY"
 # api_key = "..."          # used if OLLAMA_API_KEY is unset; chmod 600 the file!
@@ -248,7 +301,7 @@ enabled = false            # opt in after signing in with Antigravity
 # language server supplies quota over its loopback RPC. When that source is
 # unavailable — including `agy` sessions whose CSRF token is not published —
 # ai-usagebar asks `agy -p "/quota"` when `agy` is installed (at most every two
-# minutes), and otherwise uses the saved Google session and the Cloud Code API.
+# minutes). Otherwise the last usable reading is shown as stale.
 # By default `agy` is discovered on `PATH` and in `~/.local/bin`. Set
 # `agy_binary = "~/.local/bin/agy"` to pin the exact executable.
 # The session is read-only from either the OS keyring or the CLI file:
@@ -265,6 +318,15 @@ enabled = false            # opt in after signing in with Antigravity
 # sign-in is managed separately — a signed-out IDE answers 401/403, which
 # outranks and masks a working `agy` session (#405). No effect on Windows,
 # where the IDE's server cannot be told apart from the 2.0 app's on disk.
+#
+# oauth_fallback = true opts in to the direct Google Cloud Code OAuth fallback
+# (default: false). By default, only local/official sources are used (status
+# line, loopback `language_server` RPC, and `agy -p "/quota"`): ai-usagebar
+# never sends OAuth requests to `cloudcode-pa.googleapis.com` (including plan
+# lookups) or refreshes Google OAuth tokens. When no local source answers, the
+# last cached reading is kept stale if available.
+# Leave the fallback disabled unless your agreement with Google expressly
+# permits third-party use of its saved OAuth credentials.
 
 [cursor]
 enabled = true             # disabled by default; enable once you've signed in to Cursor
@@ -375,6 +437,69 @@ DeepSeek, DeepInfra, Kilo, Novita, Moonshot, Grok, MiniMax, OrcaRouter, and Lyce
 `[[<vendor>.accounts]]` array and `show_default_account` switch — see the
 [API-key account guide](api-key-accounts.md).
 
+### Turning one account off
+
+`[ui] hidden_accounts` turns individual accounts off without touching the rest
+of their configuration:
+
+```toml
+[ui]
+hidden_accounts = ["openai@personal", "custom:example@work"]
+```
+
+Each item is the `id` of an entry in `ai-usagebar usage --json`: `<vendor>` for
+a provider's default account, `<vendor>@<label>` for a named or discovered
+account (`[[<vendor>.accounts]]`, `[anthropic] accounts_dir`, a Claude Desktop
+profile), `custom:<group>@<account>` for a grouped `[[custom]]` source,
+`custom:<id>` for an ungrouped one, and `antigravity@<id>` for an Antigravity
+status-line session (a report entry only: the TUI has a single Antigravity
+tab, which `antigravity` hides). Run `usage --json` before hiding anything to
+read the ids.
+
+A listed account:
+
+- is left out of the TUI, `ai-usagebar usage`, `usage --json`, and every
+  frontend that reads the report: the macOS and Windows tray popovers, GNOME,
+  KDE, Omarchy, Linux Mint and the MCP server. No new JSON field is involved;
+  the entry is simply absent.
+- is not fetched. It is dropped before the report or the TUI asks any provider
+  for anything, so it costs no usage request, no status-page lookup and no
+  token refresh.
+- keeps its config block, credentials and cache. Remove the id and the account
+  is back, with nothing to set up again.
+
+The TUI Settings overlay (`s`) edits the list: its **Accounts** section has one
+on/off row for each named account, for the default account of a provider that
+has named ones, and for anything the list already names. A provider with only
+its default account has no row there; turn it off with its own `enabled`
+switch. A save that toggles no account row leaves the list exactly as you
+wrote it, and a toggle keeps the other ids on their lines, comments included.
+
+Details worth knowing:
+
+- The list is literal. Hiding every account of a provider leaves the provider
+  enabled with no entry at all; a default account suppressed by
+  `show_default_account = false` does not come back to fill the gap. With
+  every account of every provider hidden, `usage` and `usage --json` fail
+  with `every enabled account is listed in [ui] hidden_accounts`, and the TUI
+  opens on a line that points at Settings.
+- An id that matches no account does nothing, so a list can keep the id of an
+  account whose provider is off for now.
+- The bar widget is a direct request and still answers for a listed account:
+  `ai-usagebar --vendor <vendor> [--account <label>]`, which a Waybar module
+  and the GNOME top-bar text run, the same way a direct `--vendor` call still
+  uses the default key under `show_default_account = false`. Point the module
+  at another account, or remove it, to stop that request.
+- The MCP `get_usage` tool reads the report, so a listed account is absent
+  from it. Asked for a provider or account that is entirely hidden, it returns
+  an error that names the key instead of a reading.
+- The tray's **Add key** check still reaches a provider whose account is
+  listed, because it verifies the key that was just typed.
+- The tray popovers read the config on each refresh, so a change made in the
+  TUI appears there at the next one. They have no control for this list yet.
+- The standalone macOS menu bar (`macos/`) builds its own account lists and
+  fetches each entry directly; it does not apply this list yet.
+
 ### Notifications
 
 `[notifications]` controls the quota-threshold desktop alerts. They are on by
@@ -476,9 +601,9 @@ credits still usable on the bar — the Portal's total usable credits, falling
 back to top-up credits and then to subscription credits — and leaves the
 consumed percentage in the meter, the severity colour and the detail line.
 
-The Omarchy panel, the KDE plasmoid and the tray popover (Windows and macOS)
-read the metric's own `headline` field out of `usage --json` rather than
-guessing from the row's label. In the popover, `"amount"` puts the money figure
+The Omarchy panel, the KDE plasmoid and the tray popover (Windows, macOS and
+the opt-in Linux tray) read the metric's own `headline` field out of
+`usage --json` rather than guessing from the row's label. In the popover, `"amount"` puts the money figure
 under the meter and moves the percentage and the detail line to its hover text;
 `"percent"` keeps the popover's used/left toggle. Waybar and GNOME build their
 bar text from the per-vendor formats, so `headline` does not reach them.
@@ -511,6 +636,12 @@ credential stores and never writes the OAuth token to its config or cache.
 The helper runs asynchronously with a five-second deadline, so a slow or
 wedged OS credential store cannot freeze the TUI.
 
+If `gh` can't be found on `PATH` on macOS, ai-usagebar also checks
+`/opt/homebrew/bin/gh` and `/usr/local/bin/gh`, preferring the prefix for the
+app's architecture. This lets the tray find Homebrew without a shell's
+environment. Set `[copilot] gh_binary` to a full path to use only that
+executable, including when Homebrew is installed in a custom location.
+
 `GITHUB_COPILOT_TOKEN` is an optional explicit environment override. It takes
 precedence over `gh auth token`, which can be useful for a managed runtime that
 provides its own short-lived token. Do not put that token in `config.toml`.
@@ -528,6 +659,30 @@ Create the second login with `CODEX_HOME=~/.codex-work codex login` and point
 `codex_auth_path` at the file it writes. Select it with `--account work`; each
 account caches separately under `~/.cache/ai-usagebar/openai/<label>`. The
 singular `codex_auth_path` remains the default account and needs no migration.
+
+ai-usagebar never searches for Codex logins. `[openai]` alone reads one file —
+`codex_auth_path`, or `.codex/auth.json` in the home directory of the user
+running ai-usagebar — and does not consult the `CODEX_HOME` environment
+variable, so a detected Codex provider can still be missing logins: each
+additional `CODEX_HOME` needs its own entry. With Windows and WSL on one
+machine, each side has its own home. A Windows monitor does not see a login
+made inside WSL, and a `\\wsl.localhost\...` path is not a dependable way
+around that: the file can be readable while the fetch fails, because the mount
+may not support the lock every fetch takes beside the credential file (see
+[Credentials on WSL UNC paths](windows-build.md#credentials-on-wsl-unc-paths)).
+Declare each login in the configuration of the ai-usagebar that runs on the
+same side:
+
+```toml
+# One entry per additional CODEX_HOME on this side (Windows or WSL).
+[[openai.accounts]]
+label = "personal"
+codex_auth_path = "~/.codex-personal/auth.json"
+
+[[openai.accounts]]
+label = "client"
+codex_auth_path = "~/.codex-client/auth.json"
+```
 
 For more than one GitHub Copilot plan — a personal and a work account, say —
 add `[[copilot.accounts]]`. ai-usagebar stores no token of its own here: `gh`

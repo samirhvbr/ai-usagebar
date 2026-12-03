@@ -2,6 +2,8 @@
 // Labels, windows and errors come from the report. There is no vendor table,
 // matching Omarchy's Model.js and the KDE card view.
 
+import {contextualMetrics} from './metric-context.js';
+
 const SEVERITIES = ['low', 'mid', 'high', 'critical'];
 
 export function finitePercent(value) {
@@ -87,6 +89,10 @@ export function metricDetail(detail, resetAt) {
     return text.trim();
 }
 
+export function trendUnsupported(error) {
+    return /(?:^|\n)error: unexpected argument '--trend' found(?:\r?\n|$)/.test(error);
+}
+
 function metricRow(raw, nowMs) {
     // A window the report does not include must not become a 0% bar.
     const percent = finitePercent(raw.percent);
@@ -103,6 +109,13 @@ function metricRow(raw, nowMs) {
         severity: severityFor(percent, String(raw.severity || '')),
         reset: formatReset(raw.reset_at, nowMs),
         elapsed: elapsedPercent(raw.reset_at, raw.window_secs, nowMs),
+        projected: Number.isInteger(raw.projected_percent)
+            && raw.projected_percent >= 0 && raw.projected_percent <= 999
+            ? raw.projected_percent : null,
+        sparkPoints: Array.isArray(raw.spark_points)
+            ? raw.spark_points.slice(-12).filter(value => Number.isInteger(value)
+                && value >= 0 && value <= 100)
+            : [],
         detail: metricDetail(raw.detail, raw.reset_at),
         group: clean(raw.group, 80),
         regen: clean(raw.regen, 40),
@@ -128,26 +141,9 @@ function sectionRow(section, nowMs) {
     return label || value ? {type: 'text', label, value} : null;
 }
 
-// Keep report order and heading context. A collapsed overview is a preview,
-// not a synthetic quota: never aggregate pools or infer window names.
+// A collapsed overview is a preview, not a synthetic quota.
 export function summarize(rows) {
-    const metrics = [];
-    let heading = '';
-    for (const row of rows) {
-        if (row.type === 'group') {
-            // Explicit groups already travel on their metrics and must not
-            // leak onto a subsequent ungrouped row.
-            heading = '';
-        } else if (row.type === 'text' && !row.value) {
-            heading = row.label;
-        } else if (row.type === 'metric') {
-            const context = row.group || heading;
-            metrics.push({...row, label: context && context !== row.label
-                ? `${context} · ${row.label}` : row.label});
-        } else {
-            heading = '';
-        }
-    }
+    const metrics = contextualMetrics(rows);
     const candidates = metrics.length ? metrics : rows
         .filter(row => row.type === 'text' && row.value)
         .map(row => ({label: row.label, valueText: row.value, headline: 'value'}));

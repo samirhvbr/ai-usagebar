@@ -52,6 +52,9 @@ pub(crate) const VENDOR_SECRET_ENV_VARS: &[&str] = &[
     "SHVIA_API_KEY",
     "CLINE_API_KEY",
     "DEEPRELAY_API_KEY",
+    "MARTLLM_API_KEY",
+    "EXPLABS_API_KEY",
+    "FIREWORKS_API_KEY",
 ];
 
 /// Env var names a `[[custom]]` provider reads its token from. They are not
@@ -98,6 +101,19 @@ pub(crate) fn vendor_secret_env_vars_to_remove(keep: &[&str]) -> Vec<&'static st
         .chain(registered.iter().copied())
         .filter(|var| !keep.contains(var))
         .collect()
+}
+
+/// Desktop helpers are not providers. Keep their session environment but
+/// don't pass them provider credentials, including configured custom keys.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub(crate) fn command_without_vendor_secrets(
+    program: impl AsRef<std::ffi::OsStr>,
+) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    for var in vendor_secret_env_vars_to_remove(&[]) {
+        command.env_remove(var);
+    }
+    command
 }
 
 /// Follow ordinary vendor redirects without forwarding non-standard API-key
@@ -193,6 +209,11 @@ pub enum VendorId {
     OrcaRouter,
     ModelStudio,
     Lyceum,
+    MartLlm,
+    #[serde(rename = "explabs")]
+    #[value(name = "explabs")]
+    ExperientialLabs,
+    Fireworks,
     Devin,
     Cline,
     #[serde(rename = "muse-code")]
@@ -258,6 +279,9 @@ impl VendorId {
             VendorId::OrcaRouter => "orcarouter",
             VendorId::ModelStudio => "modelstudio",
             VendorId::Lyceum => "lyceum",
+            VendorId::ExperientialLabs => "explabs",
+            VendorId::MartLlm => "martllm",
+            VendorId::Fireworks => "fireworks",
             VendorId::Devin => "devin",
             VendorId::MuseCode => "muse-code",
             VendorId::Cline => "cline",
@@ -301,6 +325,9 @@ impl VendorId {
             VendorId::OrcaRouter => "OrcaRouter",
             VendorId::ModelStudio => "Model Studio",
             VendorId::Lyceum => "Lyceum",
+            VendorId::ExperientialLabs => "Experiential Labs",
+            VendorId::MartLlm => "MartLLM",
+            VendorId::Fireworks => "Fireworks",
             VendorId::Devin => "Devin",
             VendorId::MuseCode => "Muse Code",
             VendorId::Droid => "Droid",
@@ -345,6 +372,9 @@ impl VendorId {
             // Same story for Model Studio: the `mst` short name is unique.
             VendorId::ModelStudio => VendorId::ModelStudio.short_name(),
             VendorId::Lyceum => VendorId::Lyceum.short_name(),
+            VendorId::ExperientialLabs => VendorId::ExperientialLabs.short_name(),
+            VendorId::MartLlm => VendorId::MartLlm.short_name(),
+            VendorId::Fireworks => VendorId::Fireworks.short_name(),
             VendorId::Devin => VendorId::Devin.short_name(),
             VendorId::MuseCode => VendorId::MuseCode.short_name(),
             VendorId::Cline => VendorId::Cline.short_name(),
@@ -391,6 +421,9 @@ impl VendorId {
             VendorId::OrcaRouter => "orc",
             VendorId::ModelStudio => "mst",
             VendorId::Lyceum => "lyc",
+            VendorId::ExperientialLabs => "xpl",
+            VendorId::MartLlm => "ull",
+            VendorId::Fireworks => "fwk",
             VendorId::Devin => "dvn",
             VendorId::MuseCode => "msc",
             VendorId::Cline => "cln",
@@ -438,6 +471,9 @@ impl VendorId {
             VendorId::OrcaRouter => "orcarouter",
             VendorId::ModelStudio => "modelstudio",
             VendorId::Lyceum => "lyceum",
+            VendorId::ExperientialLabs => "explabs",
+            VendorId::MartLlm => "martllm",
+            VendorId::Fireworks => "fireworks",
             VendorId::Devin => "devin",
             VendorId::MuseCode => "muse-code",
             VendorId::Droid => "droid",
@@ -476,6 +512,9 @@ impl VendorId {
             | VendorId::Ollama
             | VendorId::OrcaRouter
             | VendorId::Lyceum
+            | VendorId::ExperientialLabs
+            | VendorId::MartLlm
+            | VendorId::Fireworks
             | VendorId::DeepRelay
             | VendorId::Mistral => AuthKind::ApiKey,
             // No credential of their own: another local product's session is
@@ -522,6 +561,9 @@ impl VendorId {
             VendorId::Ollama => "OLLAMA_API_KEY",
             VendorId::OrcaRouter => "ORCAROUTER_API_KEY",
             VendorId::Lyceum => "LYCEUM_API_KEY",
+            VendorId::ExperientialLabs => "EXPLABS_API_KEY",
+            VendorId::MartLlm => "MARTLLM_API_KEY",
+            VendorId::Fireworks => "FIREWORKS_API_KEY",
             VendorId::DeepRelay => "DEEPRELAY_API_KEY",
             VendorId::Mistral => "MISTRAL_API_KEY",
             // OAuth-first, with an environment override for CI and headless
@@ -600,6 +642,9 @@ impl VendorId {
             | VendorId::Ollama
             | VendorId::OrcaRouter
             | VendorId::Lyceum
+            | VendorId::ExperientialLabs
+            | VendorId::MartLlm
+            | VendorId::Fireworks
             | VendorId::DeepRelay
             | VendorId::Mistral => "Add an API key in Settings, then Refresh.",
         }
@@ -642,19 +687,25 @@ impl VendorId {
             | VendorId::Ollama
             | VendorId::OrcaRouter
             | VendorId::Lyceum
+            | VendorId::ExperientialLabs
+            | VendorId::MartLlm
+            | VendorId::Fireworks
             | VendorId::DeepRelay
             | VendorId::Mistral => "",
         }
     }
 
     /// Whether first-run detection may enable this provider from local
-    /// credentials. Devin, Muse Code, Droid and Mistral stay opt-in even when
-    /// a credential is findable: Mistral's key is supplied by the configuring
-    /// agent, never discovered on its own.
+    /// credentials. Devin, Muse Code, Droid, Mistral and Fireworks stay opt-in
+    /// even when a credential is findable.
     pub const fn auto_detectable(self) -> bool {
         !matches!(
             self,
-            VendorId::Devin | VendorId::MuseCode | VendorId::Droid | VendorId::Mistral
+            VendorId::Devin
+                | VendorId::MuseCode
+                | VendorId::Droid
+                | VendorId::Mistral
+                | VendorId::Fireworks
         )
     }
 
@@ -688,6 +739,9 @@ impl VendorId {
             VendorId::OrcaRouter,
             VendorId::ModelStudio,
             VendorId::Lyceum,
+            VendorId::ExperientialLabs,
+            VendorId::MartLlm,
+            VendorId::Fireworks,
             VendorId::Devin,
             VendorId::Cline,
             VendorId::MuseCode,
@@ -886,6 +940,26 @@ mod tests {
         for name in configured_defaults {
             assert!(VENDOR_SECRET_ENV_VARS.contains(&name), "missing {name}");
         }
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn desktop_commands_remove_builtin_and_custom_secrets() {
+        let custom = "AI_USAGEBAR_TEST_DESKTOP_TOKEN_C73B";
+        register_secret_env_vars(&[custom.into()]);
+        let command = command_without_vendor_secrets("not-executed");
+        for name in ["OPENROUTER_API_KEY", custom] {
+            assert!(
+                command
+                    .get_envs()
+                    .any(|(key, value)| key == name && value.is_none())
+            );
+        }
+        assert!(
+            !command
+                .get_envs()
+                .any(|(key, _)| key == "DISPLAY" || key == "PATH")
+        );
     }
 
     #[test]

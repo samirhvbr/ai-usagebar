@@ -140,6 +140,15 @@ pub fn statuses_with(cfg: &Config, probes: &Probes) -> Vec<VendorStatus> {
 /// included, where it is the headless override — and then by an inline
 /// `api_key`, and only then by its own login artifact.
 fn credential_present(cfg: &Config, id: VendorId, probes: &Probes) -> bool {
+    if id == VendorId::Fireworks
+        && cfg
+            .fireworks
+            .account_id
+            .as_deref()
+            .is_none_or(|account| crate::fireworks::validate_account_id(account).is_err())
+    {
+        return false;
+    }
     let env = cfg.api_key_env_for(id);
     if !env.is_empty() && (probes.env_set)(env) {
         return true;
@@ -157,6 +166,21 @@ fn credential_present(cfg: &Config, id: VendorId, probes: &Probes) -> bool {
                 || account.api_key.as_deref().is_some_and(|k| !k.is_empty())
         })
     }) {
+        return true;
+    }
+    // On macOS a declared `[keychain]` entry counts as a credential. The item
+    // is deliberately left unread here, because a read spawns `security` and
+    // this runs at every frontend start. If the item is missing, the Keychain
+    // is locked or access is denied, the fetch reports an error that names
+    // the service. Off macOS the entry is never read, so it does not count.
+    if crate::keychain::SUPPORTED
+        && (cfg.keychain_entry(id, None).is_some()
+            || cfg.api_key_accounts(id).is_some_and(|accounts| {
+                accounts
+                    .iter()
+                    .any(|account| cfg.keychain_entry(id, Some(&account.label)).is_some())
+            }))
+    {
         return true;
     }
     match id {
@@ -272,6 +296,9 @@ fn credential_present(cfg: &Config, id: VendorId, probes: &Probes) -> bool {
         | VendorId::Ollama
         | VendorId::OrcaRouter
         | VendorId::Lyceum
+        | VendorId::ExperientialLabs
+        | VendorId::MartLlm
+        | VendorId::Fireworks
         | VendorId::Mistral => false,
     }
 }

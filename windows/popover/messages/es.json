@@ -26,6 +26,7 @@
   "api_key_rejected": "{provider} rechazó esta clave.",
   "api_key_save": "Guardar",
   "api_key_stored_note": "Guardada en config.toml, legible solo por ti.",
+  "api_key_keychain_hint": "En macOS puedes apuntar a un elemento del Llavero en lugar de pegar la clave: escribe kc: seguido del nombre del elemento, p. ej. kc:MiClaveZai. Es el nombre de -s en security add-generic-password. El nombre se guarda en la tabla [keychain] de config.toml; la clave se queda en el Llavero.",
   "api_keys": "Claves de API",
   "app_icon": "Icono de la app",
   "appearance": "Apariencia",
@@ -100,6 +101,7 @@
   "hide_row": "Ocultar fila",
   "highest": "Mayor uso",
   "hours_ago": "hace {hours} h",
+  "incident_active": "Incidente activo: {title}",
   "install": "Instalar",
   "install_update": "Instalar actualización",
   "installing": "Instalando…",
@@ -318,5 +320,10 @@
   "sign_in_denied": "El inicio de sesión se rechazó en el navegador.",
   "sign_in_failed": "No se pudo iniciar sesión.",
   "sign_in_try_again": "Reintentar",
-  "sign_in_no_answer": "La bandeja no ha respondido. Cierra esto y vuelve a intentarlo."
+  "sign_in_no_answer": "La bandeja no ha respondido. Cierra esto y vuelve a intentarlo.",
+  "popover_width": "Ancho del panel",
+  "popover_width_hint": "De tres cuartos al triple del ancho original de este estilo, en puntos. Mantén pulsada una flecha para ir más rápido; la flecha de restaurar vuelve al original.",
+  "restore_popover_width": "Restaurar ancho original",
+  "increase_popover_width": "Aumentar ancho",
+  "decrease_popover_width": "Reducir ancho"
 }

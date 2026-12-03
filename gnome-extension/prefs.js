@@ -276,9 +276,10 @@ export default class AiUsageBarPrefs extends ExtensionPreferences {
         const poolValues = ['both', 'primary', 'secondary', 'auto'];
         const pools = new Adw.ComboRow({
             title: _('Panel pools'),
-            subtitle: _('for providers with two independent pools (e.g. Antigravity: Gemini and Claude & GPT OSS)'),
+            use_markup: false,
             model: Gtk.StringList.new(poolLabels),
         });
+        pools.subtitle = _('for providers with two independent pools (e.g. Antigravity: Gemini and Claude & GPT OSS)');
         bindCombo(settings, 'panel-pools', pools, poolValues);
         display.add(pools);
 
@@ -466,6 +467,47 @@ export default class AiUsageBarPrefs extends ExtensionPreferences {
         });
         settings.bind('panel-index', index, 'value', Gio.SettingsBindFlags.DEFAULT);
         pos.add(index);
+
+        // ── Desktop widget ───────────────────────────────────────────────
+        const desktop = new Adw.PreferencesGroup({
+            title: _('Desktop widget'),
+            description: _('Usage on the desktop of the primary monitor, with one tab per provider. It follows the menu appearance, colours and refresh interval.'),
+        });
+        page.add(desktop);
+
+        const showWidget = new Adw.SwitchRow({title: _('Show desktop widget')});
+        settings.bind('show-desktop-widget', showWidget, 'active', Gio.SettingsBindFlags.DEFAULT);
+        desktop.add(showWidget);
+
+        const widgetProviders = new Adw.EntryRow({title: _('Providers, comma-separated (empty = all)')});
+        settings.bind('widget-providers', widgetProviders, 'text', Gio.SettingsBindFlags.DEFAULT);
+        desktop.add(widgetProviders);
+
+        const widgetDetails = new Adw.SwitchRow({
+            title: _('Show details'),
+            subtitle: _('credits and other rows that are not quotas'),
+        });
+        settings.bind('widget-show-details', widgetDetails, 'active', Gio.SettingsBindFlags.DEFAULT);
+        desktop.add(widgetDetails);
+
+        const corner = new Adw.ComboRow({
+            title: _('Corner'),
+            model: Gtk.StringList.new([_('Top left'), _('Top right'), _('Bottom left'), _('Bottom right')]),
+        });
+        bindCombo(settings, 'widget-corner', corner, ['top-left', 'top-right', 'bottom-left', 'bottom-right']);
+        desktop.add(corner);
+
+        for (const [key, title] of [
+            ['widget-margin-x', _('Horizontal margin')],
+            ['widget-margin-y', _('Vertical margin')],
+        ]) {
+            const row = new Adw.SpinRow({
+                title,
+                adjustment: new Gtk.Adjustment({lower: 0, upper: 2000, step_increment: 4, page_increment: 32}),
+            });
+            settings.bind(key, row, 'value', Gio.SettingsBindFlags.DEFAULT);
+            desktop.add(row);
+        }
 
         this._buildVendorsPage(window);
     }
