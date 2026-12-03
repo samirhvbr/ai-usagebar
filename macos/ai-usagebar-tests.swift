@@ -10,6 +10,7 @@
 // Gate: pure-logic regression coverage for the review fixes.
 
 import Foundation
+import AppKit
 
 private var failures = 0
 
@@ -1598,6 +1599,90 @@ func testApiKeyAccounts() {
                 "Anthropic API expands into named organization accounts")
 }
 
+func testNativeKeySettings() {
+    let metadataJSON = #"{"schema_version":1,"keys":[{"id":"grok","label":"Grok (xAI)","environment":"XAI_MANAGEMENT_KEY","secret_label":"API key","note":"management key, not the inference key","inline_configured":true,"environment_configured":true}]}"#
+    let metadata = parseNativeKeyMetadata(Data(metadataJSON.utf8))
+    assertEqual(metadata?.count, 1, "native key metadata decodes the settings bridge")
+    assertEqual(metadata?.first?.note, "management key, not the inference key", "Grok management-key guidance reaches the sheet")
+    assertEqual(metadata?.first?.inlineConfigured, true, "saved keys are represented only as metadata")
+    assertEqual(metadata?.first?.sourceHint.contains("XAI_MANAGEMENT_KEY"), true, "environment precedence names the actual variable")
+    let noEnvironment = metadataJSON.replacingOccurrences(of: "\"environment_configured\":true", with: "\"environment_configured\":false")
+    assertEqual(parseNativeKeyMetadata(Data(noEnvironment.utf8))?.first?.sourceHint,
+                "The new key applies to this default account. Other accounts and logins are kept.",
+                "missing inline/env metadata never claims the Keychain is empty")
+    assertNil(parseNativeKeyMetadata(Data(metadataJSON.replacingOccurrences(of: "\"schema_version\":1", with: "\"schema_version\":2").utf8)),
+              "unsupported settings metadata is refused")
+    assertNil(parseNativeKeyMetadata(Data("{}".utf8)), "incomplete metadata is refused")
+
+    let candidate = "synthetic-\"quoted\"-\\-é"
+    let request = nativeKeyRequest(candidate)!
+    let decoded = try! JSONSerialization.jsonObject(with: request) as! [String: Any]
+    assertEqual(decoded["value"] as? String, candidate, "stdin JSON preserves the complete entered key")
+    assertEqual(decoded["schema_version"] as? Int, 1, "stdin JSON uses the supported schema")
+    assertEqual(request.last, UInt8(0x0a), "stdin request has a line terminator")
+    assertNil(nativeKeyRequest(""), "an empty field cannot remove the saved key")
+    assertNil(nativeKeyRequest("synthetic\nkey"), "multiline key input is refused")
+    assertNil(nativeKeyRequest("synthetic\u{1b}key"), "terminal control characters are refused")
+    assertNotNil(nativeKeyRequest(String(repeating: "x", count: 16 * 1024)), "the backend key-size boundary is accepted")
+    assertNil(nativeKeyRequest(String(repeating: "é", count: 8193)), "key-size validation counts UTF-8 bytes")
+
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let script = dir.appendingPathComponent("backend")
+    let environment = ["PATH": "/usr/bin:/bin", "AI_USAGEBAR_TEST_RECORD": dir.path]
+    func backend(_ body: String) {
+        try! ("#!/bin/sh\n" + body + "\n").write(to: script, atomically: true, encoding: .utf8)
+        try! FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    }
+    backend("""
+    printf '%s\\n' "$@" > "$AI_USAGEBAR_TEST_RECORD/args"
+    /bin/cat > "$AI_USAGEBAR_TEST_RECORD/input"
+    printf '{"ok":true}\\n'
+    """)
+    assertNil(saveNativeKey(binary: script.path, id: "grok", value: candidate, environment: environment),
+              "native save accepts a successful backend acknowledgement")
+    let arguments = try! String(contentsOf: dir.appendingPathComponent("args"), encoding: .utf8)
+    assertEqual(arguments, "settings\nset-key\ngrok\n", "only the provider appears in argv, never the key")
+    let input = try! Data(contentsOf: dir.appendingPathComponent("input"))
+    let received = try! JSONSerialization.jsonObject(with: input) as! [String: Any]
+    assertEqual(received["value"] as? String, candidate, "the secret is passed only through stdin")
+    assertEqual(received["schema_version"] as? Int, 1, "the subprocess receives the versioned stdin request")
+
+    backend("printf '%s' '\(metadataJSON)'")
+    assertEqual(fetchNativeKeyMetadata(binary: script.path, environment: environment), metadata,
+                "native metadata uses the CLI response without reading config")
+    backend("printf 'synthetic-secret-from-stderr' >&2\nexit 2")
+    let failure = saveNativeKey(binary: script.path, id: "grok", value: candidate, environment: environment)
+    assertEqual(failure, NativeKeyError.failed, "backend refusal is reported")
+    assertEqual(failure?.message.contains("synthetic-secret"), false, "raw backend stderr never reaches the form")
+    backend("/bin/cat >/dev/null\nprintf '{\"ok\":false}\\n'")
+    assertEqual(saveNativeKey(binary: script.path, id: "grok", value: candidate, environment: environment),
+                NativeKeyError.invalidResponse, "exit zero without an ok acknowledgement is not success")
+    backend("exec /bin/sleep 3")
+    assertEqual(saveNativeKey(binary: script.path, id: "grok", value: String(repeating: "x", count: 16 * 1024),
+                             timeout: 0.05, environment: environment),
+                NativeKeyError.timedOut, "a child that never reads stdin has a bounded timeout")
+    backend("/bin/sleep 0.3 &\nexit 0")
+    assertEqual(saveNativeKey(binary: script.path, id: "grok", value: candidate, timeout: 0.05, environment: environment),
+                NativeKeyError.timedOut, "the deadline includes stdout held by a descendant after the parent exits")
+    // The fixture's only descendant expires on its own; no unrelated PID is signaled.
+    Thread.sleep(forTimeInterval: 0.35)
+    backend("exec /usr/bin/yes synthetic-output")
+    assertEqual(saveNativeKey(binary: script.path, id: "grok", value: candidate, environment: environment),
+                NativeKeyError.invalidResponse, "unexpected CLI output is bounded")
+    assertEqual(saveNativeKey(binary: dir.appendingPathComponent("missing").path, id: "grok", value: candidate, environment: environment),
+                NativeKeyError.unavailable, "a missing CLI produces a generic start error")
+
+    let menu = nativeEditMenu()
+    assertEqual(menu.items.map { NSStringFromSelector($0.action!) }, ["undo:", "redo:", "cut:", "copy:", "paste:", "selectAll:"],
+                "Edit menu routes standard actions through the responder chain")
+    assertEqual(menu.items.map { $0.keyEquivalent }, ["z", "z", "x", "c", "v", "a"], "Edit menu has native Command key equivalents")
+    assertEqual(menu.items.allSatisfy { $0.target == nil }, true, "Edit commands target the focused text field")
+    assertEqual(menu.items[4].keyEquivalentModifierMask, NSEvent.ModifierFlags.command, "Cmd+V is Paste")
+    assertEqual(menu.items[1].keyEquivalentModifierMask, NSEvent.ModifierFlags([.command, .shift]), "Cmd+Shift+Z is Redo")
+}
+
 func testEnableVendorCommand() {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1642,6 +1727,7 @@ struct TestRunner {
         testCodexAccounts()
         testApiKeyAccounts()
         testEnableVendorCommand()
+        testNativeKeySettings()
         testDisabledVendorPreferences()
         testRingArc()
         testTomlParsing()

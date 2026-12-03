@@ -198,7 +198,29 @@ cd macos
 
 Open **Preferences** from the dropdown (or press **⌘,**) — a native window
 with toggles, color pickers, vendor, interval, bar width, and binary path.
-Settings persist in `UserDefaults` and apply **live, no rebuild**.
+Interface preferences persist in `UserDefaults` and apply **live, no rebuild**.
+
+In the fork's Swift host, **Preferences → Vendors → Set key… / Replace key…**
+opens a native secure input for the provider's default account. Paste with
+**⌘V**, select the entered text with **⌘A**, and save with **⌘S** or Return.
+The field starts empty; existing keys are never displayed. **Clear field**
+and **Cancel** discard only the text entered in the dialog.
+
+The dialog reads non-secret metadata from `ai-usagebar settings show` and
+sends a single key over stdin to `settings set-key <provider>`. That command
+stores the inline key in `config.toml` and enables only that provider. It
+preserves other settings, named accounts, logins, and Keychain references.
+An environment variable still overrides the saved inline key; the inline key
+overrides a Keychain reference. Nothing is stored in `UserDefaults` or passed
+as a command-line argument. The existing config watcher and refresh worker
+pick up the change, with no additional usage poller.
+
+**Saved means written to configuration, not authenticated by the provider.**
+Usage is checked by the next normal refresh. For **Grok (xAI)**, use a
+**management key** from the xAI Console's Settings → Management Keys;
+inference keys cannot read billing. The provider-specific guidance stays
+visible beside the input. If the selected CLI does not support the settings
+bridge, the existing TUI configuration action remains available.
 
 | Setting | Default | Notes |
 |---|---|---|

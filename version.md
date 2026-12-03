@@ -1,7 +1,7 @@
 # Version — samirhvbr fork of ai-usagebar
 
-**Current version:** `0.7.0`
-**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `a8c4cf9` (`v1.57.0`) — 78 commits of ours past it
+**Current version:** `0.8.0`
+**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `a8c4cf9` (`v1.57.0`) — 79 commits of ours past it
 
 The **first semver in this file is ours**, and that is not cosmetic: everything
 that reads a version here takes the first one it finds. Pointing that at the
@@ -29,6 +29,43 @@ Where this fork's CI runs: [`docs/ci.md`](docs/ci.md).
 
 Newest first. Each `##` heading is literally the commit subject. The upstream's
 own changelog, where it has one, is left alone: it is their record, not ours.
+
+## 0.8.0 - add native macOS API key entry
+
+Adds a protected key-entry sheet to Preferences → Vendors in the fork's
+existing Swift menu host. Standard Edit commands support Command-V and
+Command-A; the sheet saves with its button, Return or Command-S. It displays
+provider-specific credential requirements, including Grok management keys,
+and keeps existing secret values out of the frontend.
+
+The additive `settings set-key <provider>` bridge accepts a bounded, versioned
+JSON request over stdin. It reuses the backend's locked, atomic credential
+writer and changes only the chosen default-account key and its provider's
+opt-in. It preserves an absent or disabled primary, other credentials,
+named accounts, comments and existing login stores. Saving confirms
+persistence; usage is checked by the existing collector on its next refresh.
+
+Includes the OpenRouter key-scoped cache correction submitted as upstream
+[#721](https://github.com/akitaonrails/ai-usagebar/pull/721), so replacing a
+key cannot reuse another key's balance. Includes the macOS Waybar refresh
+correction submitted as [#723](https://github.com/akitaonrails/ai-usagebar/pull/723),
+so saving no longer writes an unsupported signal diagnostic over the TUI.
+The upstream baseline stays at `v1.57.0`; ShvIA and the widget's runtime,
+identifiers, App Group, preferences and single collector remain intact.
+
+Source validation passed: 3,261 Rust tests (26 intentionally ignored),
+`make test` frontend/package contracts, strict all-target Clippy, rustfmt,
+unused-dependency analysis, 551 native harness assertions, widget model and
+30 publisher checks, seven widget packaging tests, and extension compilation
+with the app-extension bootstrap guard. A real CLI subprocess with an explicit
+synthetic config verified targeted replacement, preservation of unrelated
+settings, secret-free metadata and rejection without writes or secret echo.
+Independent reviews approved the backend and bounded native subprocess I/O.
+
+These checks do not claim interactive keyboard/layout acceptance or validate
+a real provider credential. Signed notebook installation and visual acceptance
+are tracked separately, preserving the installed app's identifiers, settings,
+startup choice and login stores.
 
 ## 0.7.0 - adopt upstream v1.57.0 while preserving ShvIA and native widgets
 

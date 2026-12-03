@@ -1587,6 +1587,43 @@ fn apply_settings_from_stdin() -> Result<()> {
     save_to_config_default(&state)
 }
 
+/// A native frontend sends only a replacement value, never the stored key.
+/// Deliberately has no Debug implementation because value is a credential.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SingleKeyRequest {
+    schema_version: u8,
+    value: String,
+}
+
+fn single_key_vendor(slug: &str) -> Result<&'static KeyVendor> {
+    key_vendor_for_slug(slug)
+        .ok_or_else(|| AppError::Other("this provider does not accept an editable API key".into()))
+}
+
+fn write_single_key_request(path: &Path, vendor: &KeyVendor, raw: &str) -> Result<()> {
+    // Do not repeat arbitrary JSON field names or values in an error shown by
+    // a frontend. The request is small, versioned, and contains a secret.
+    let request: SingleKeyRequest =
+        serde_json::from_str(raw).map_err(|_| AppError::Other("invalid API key request".into()))?;
+    if request.schema_version != SETTINGS_SCHEMA_VERSION {
+        return Err(AppError::Other(
+            "unsupported API key request version".into(),
+        ));
+    }
+    write_inline_key(path, vendor, &request.value)
+}
+
+fn set_key_from_stdin(slug: &str) -> Result<()> {
+    let vendor = single_key_vendor(slug)?;
+    let raw = read_settings_request(std::io::stdin().lock())?;
+    // Match the other settings commands: refuse an invalid existing config.
+    Config::load()?;
+    write_single_key_request(&default_config_path()?, vendor, &raw)?;
+    crate::waybar::request_refresh();
+    Ok(())
+}
+
 /// Explicit user opt-in, unlike discovery which respects an existing false.
 fn enable_vendor_at(path: &Path, vendor: VendorId) -> Result<()> {
     edit_config_document(path, |doc| {
@@ -1610,6 +1647,9 @@ pub fn run_cli(action: &crate::widget::cli::SettingsAction) -> i32 {
             .map(|json| println!("{json}")),
         crate::widget::cli::SettingsAction::Apply => {
             apply_settings_from_stdin().map(|()| println!(r#"{{"ok":true}}"#))
+        }
+        crate::widget::cli::SettingsAction::SetKey { vendor } => {
+            set_key_from_stdin(vendor).map(|()| println!(r#"{{"ok":true}}"#))
         }
     };
     match result {
@@ -2370,6 +2410,100 @@ mod tests {
 
     fn temp_config(initial: Option<&str>) -> (TempDir, std::path::PathBuf) {
         crate::cache::closed_temp_file("config.toml", initial)
+    }
+
+    #[test]
+    fn single_key_save_preserves_primary_accounts_and_other_credentials() {
+        let original = "# preserve this configuration\n\
+            [ui]\nprimary = \"openrouter\" # intentionally disabled\nhidden_accounts = [\"anthropic@work\"]\n\
+            [openrouter]\nenabled = false\napi_key = \"synthetic-existing-key\"\n\
+            [[anthropic.accounts]]\nlabel = \"work\"\ncredentials_path = \"/synthetic/credentials.json\"\n\
+            [grok]\nenabled = false # opt in only this provider\napi_key = \"synthetic-old-grok\"\n";
+        let (_dir, path) = temp_config(Some(original));
+        write_single_key_request(
+            &path,
+            single_key_vendor("grok").unwrap(),
+            r#"{"schema_version":1,"value":"synthetic-new-management-key"}"#,
+        )
+        .unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let doc: toml::Value = toml::from_str(&raw).unwrap();
+        assert_eq!(doc["ui"]["primary"].as_str(), Some("openrouter"));
+        assert_eq!(doc["openrouter"]["enabled"].as_bool(), Some(false));
+        assert_eq!(
+            doc["openrouter"]["api_key"].as_str(),
+            Some("synthetic-existing-key")
+        );
+        assert_eq!(
+            doc["anthropic"]["accounts"][0]["credentials_path"].as_str(),
+            Some("/synthetic/credentials.json")
+        );
+        assert_eq!(
+            doc["ui"]["hidden_accounts"][0].as_str(),
+            Some("anthropic@work")
+        );
+        assert_eq!(doc["grok"]["enabled"].as_bool(), Some(true));
+        assert_eq!(
+            doc["grok"]["api_key"].as_str(),
+            Some("synthetic-new-management-key")
+        );
+        assert!(raw.contains("# preserve this configuration"));
+        assert!(raw.contains("# intentionally disabled"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+
+    #[test]
+    fn single_key_save_does_not_create_a_primary_selection() {
+        let (_dir, path) = temp_config(Some("[ui]\nhidden_accounts = []\n"));
+        write_single_key_request(
+            &path,
+            single_key_vendor("grok").unwrap(),
+            r#"{"schema_version":1,"value":"synthetic-management-key"}"#,
+        )
+        .unwrap();
+        let raw = std::fs::read_to_string(path).unwrap();
+        let doc: toml::Value = toml::from_str(&raw).unwrap();
+        assert!(doc["ui"].get("primary").is_none());
+        assert_eq!(
+            doc["grok"]["api_key"].as_str(),
+            Some("synthetic-management-key")
+        );
+        assert_eq!(doc["grok"]["enabled"].as_bool(), Some(true));
+    }
+
+    #[test]
+    fn single_key_request_rejections_do_not_write_or_repeat_secrets() {
+        let original = "[grok]\napi_key = \"synthetic-existing-key\"\nenabled = false\n";
+        let (_dir, path) = temp_config(Some(original));
+        let vendor = single_key_vendor("grok").unwrap();
+        for raw in [
+            r#"{"schema_version":2,"value":"synthetic-new-secret"}"#,
+            r#"{"schema_version":1,"value":"synthetic-new-secret","synthetic-secret-field":true}"#,
+            r#"{"schema_version":1,"value":"synthetic-new-secret\nsecond-line"}"#,
+            r#"{"schema_version":1,"value":""}"#,
+        ] {
+            let message = write_single_key_request(&path, vendor, raw)
+                .unwrap_err()
+                .to_string();
+            assert!(!message.contains("synthetic-new-secret"));
+            assert!(!message.contains("synthetic-secret-field"));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        }
+        assert!(single_key_vendor("anthropic").is_err());
+        assert!(
+            !single_key_vendor("synthetic-secret-provider")
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("synthetic-secret-provider")
+        );
     }
 
     fn key_index(id: VendorId) -> usize {

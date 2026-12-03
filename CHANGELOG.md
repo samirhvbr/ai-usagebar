@@ -2,6 +2,11 @@
 
 ### Added
 
+- **Fork: native macOS API key entry.** Preferences → Vendors offers a secure
+  key field with standard Command editing shortcuts, Save/Cancel and
+  provider-specific credential guidance. A targeted stdin-only CLI command
+  preserves unrelated settings, accounts and logins.
+
 - **Fork: native macOS medium widget prototype.** An optional signed bundle
   hosts the existing Swift menu and a sandboxed WidgetKit extension for
   Claude `me`/`b3`, Codex, Kimi, and ShvIA. It shares the menu's collection
@@ -9,6 +14,13 @@
   states, while preserving the existing CLI configuration and logins.
 
 ### Fixed
+
+- Saving or enabling a provider on macOS no longer runs an unsupported
+  Waybar refresh signal. Best-effort child output stays out of the TUI.
+- **OpenRouter keeps cached balances and usage tied to the resolved API key.**
+  Replacing a default or named key no longer displays the previous key's
+  reading or inherits its known rate-limit backoff. Same-key failures retain
+  the last good reading, marked stale.
 
 - The macOS Swift test runners isolate their Foundation home and runtime
   environment, so local account preferences no longer change test fixtures.

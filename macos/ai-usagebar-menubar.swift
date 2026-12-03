@@ -945,6 +945,289 @@ struct HexColorPicker: View {
 }
 
 // ─── Vendor login / config (mirrors the GNOME "Vendors" tab) ──────────────
+/// Metadata only: the settings bridge never returns a saved credential.
+struct NativeKeyMetadata: Decodable, Equatable, Identifiable {
+    let id: String
+    let label: String
+    let environment: String
+    let secretLabel: String
+    let note: String
+    let inlineConfigured: Bool
+    let environmentConfigured: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id, label, environment, note
+        case secretLabel = "secret_label"
+        case inlineConfigured = "inline_configured"
+        case environmentConfigured = "environment_configured"
+    }
+
+    var sourceHint: String {
+        if environmentConfigured {
+            return "\(environment) is set in this app's environment and takes precedence over the saved key."
+        }
+        return "The new key applies to this default account. Other accounts and logins are kept."
+    }
+}
+
+func parseNativeKeyMetadata(_ data: Data) -> [NativeKeyMetadata]? {
+    struct Payload: Decodable {
+        let schema_version: Int
+        let keys: [NativeKeyMetadata]
+    }
+    guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+          payload.schema_version == 1,
+          Set(payload.keys.map { $0.id }).count == payload.keys.count else { return nil }
+    return payload.keys
+}
+
+enum NativeKeyError: Error, Equatable {
+    case invalidInput, unavailable, failed, invalidResponse, timedOut
+
+    var message: String {
+        switch self {
+        case .invalidInput: return "Enter a key without control characters (up to 16 KiB)."
+        case .unavailable: return "Could not start ai-usagebar. Check Binary path in Preferences."
+        case .failed: return "Could not save the key. Check that the config is writable and valid, and update ai-usagebar if needed."
+        case .invalidResponse: return "The CLI returned an unexpected response. Check its version and the provider status before trying again."
+        case .timedOut: return "The CLI did not finish in time. Check the provider status before trying again."
+        }
+    }
+}
+
+/// Runs only an administrative command. Secrets travel through an anonymous pipe,
+/// never arguments, a shell, preferences, temporary files, or diagnostic text.
+private func nativeSettingsCommand(binary: String, arguments: [String], input: Data? = nil,
+                                   timeout: TimeInterval = REFRESH_TIMEOUT,
+                                   environment: [String: String]? = nil) -> Result<Data, NativeKeyError> {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: binary)
+    process.arguments = arguments
+    process.environment = environment ?? subprocessEnvironment()
+    let output = Pipe()
+    let stdin = Pipe()
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    if input == nil { process.standardInput = FileHandle.nullDevice }
+    else { process.standardInput = stdin }
+    // A child that exits before reading must not terminate the menu bar with SIGPIPE.
+    guard fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
+        return .failure(.failed)
+    }
+    do { try process.run() } catch { return .failure(.unavailable) }
+    try? stdin.fileHandleForReading.close()
+    try? output.fileHandleForWriting.close()
+    defer {
+        try? stdin.fileHandleForWriting.close()
+        try? output.fileHandleForReading.close()
+    }
+    func stopProcess() {
+        if process.isRunning {
+            process.terminate()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            }
+        }
+    }
+    let readFD = output.fileHandleForReading.fileDescriptor
+    let writeFD = stdin.fileHandleForWriting.fileDescriptor
+    for fd in [readFD, writeFD] {
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0 else {
+            stopProcess()
+            return .failure(.failed)
+        }
+    }
+    let payload = input ?? Data()
+    var written = 0
+    var inputClosed = false
+    var outputClosed = false
+    var writeFailed = false
+    var data = Data()
+    let deadline = ProcessInfo.processInfo.systemUptime + timeout
+    // Both pipes remain bounded even if a child exits while a descendant still
+    // holds stdout. Polling also lets us drain output while stdin is backpressured.
+    while !outputClosed || process.isRunning || !inputClosed {
+        if !inputClosed && written == payload.count {
+            try? stdin.fileHandleForWriting.close()
+            inputClosed = true
+        }
+        let remaining = deadline - ProcessInfo.processInfo.systemUptime
+        guard remaining > 0 else {
+            stopProcess()
+            return .failure(.timedOut)
+        }
+        var descriptors = [
+            pollfd(fd: outputClosed ? -1 : readFD, events: Int16(POLLIN), revents: 0),
+            pollfd(fd: inputClosed ? -1 : writeFD, events: Int16(POLLOUT), revents: 0),
+        ]
+        let ready = poll(&descriptors, nfds_t(descriptors.count), Int32(min(50, max(1, remaining * 1000))))
+        if ready < 0 {
+            if errno == EINTR { continue }
+            stopProcess()
+            return .failure(.failed)
+        }
+        if descriptors[0].revents & Int16(POLLIN | POLLHUP | POLLERR) != 0 {
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            let count = buffer.withUnsafeMutableBytes { read(readFD, $0.baseAddress, $0.count) }
+            if count > 0 {
+                guard data.count + count <= 256 * 1024 else {
+                    stopProcess()
+                    return .failure(.invalidResponse)
+                }
+                data.append(contentsOf: buffer.prefix(count))
+            } else if count == 0 {
+                outputClosed = true
+            } else if errno != EAGAIN && errno != EINTR {
+                stopProcess()
+                return .failure(.failed)
+            }
+        }
+        if descriptors[1].revents & Int16(POLLOUT | POLLHUP | POLLERR) != 0 {
+            let count = payload.withUnsafeBytes { bytes in
+                write(writeFD, bytes.baseAddress!.advanced(by: written), payload.count - written)
+            }
+            if count > 0 { written += count }
+            else if count < 0 && errno != EAGAIN && errno != EINTR {
+                writeFailed = true
+                try? stdin.fileHandleForWriting.close()
+                inputClosed = true
+            }
+        }
+    }
+    // isRunning is already false; no pipe read or wait can outlive the deadline.
+    process.waitUntilExit()
+    guard !writeFailed, process.terminationReason == .exit, process.terminationStatus == 0 else {
+        return .failure(.failed)
+    }
+    return .success(data)
+}
+
+func fetchNativeKeyMetadata(binary: String, timeout: TimeInterval = REFRESH_TIMEOUT,
+                            environment: [String: String]? = nil) -> [NativeKeyMetadata]? {
+    guard case let .success(data) = nativeSettingsCommand(binary: binary,
+        arguments: ["settings", "show"], timeout: timeout, environment: environment) else { return nil }
+    return parseNativeKeyMetadata(data)
+}
+
+func nativeKeyRequest(_ value: String) -> Data? {
+    guard !value.isEmpty, value.utf8.count <= 16 * 1024,
+          !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+          var data = try? JSONSerialization.data(withJSONObject: ["schema_version": 1, "value": value]) else {
+        return nil
+    }
+    data.append(0x0a)
+    return data
+}
+
+func saveNativeKey(binary: String, id: String, value: String,
+                   timeout: TimeInterval = REFRESH_TIMEOUT,
+                   environment: [String: String]? = nil) -> NativeKeyError? {
+    guard let input = nativeKeyRequest(value) else { return .invalidInput }
+    switch nativeSettingsCommand(binary: binary, arguments: ["settings", "set-key", id],
+                                input: input, timeout: timeout, environment: environment) {
+    case .failure(let error): return error
+    case .success(let data):
+        struct Reply: Decodable { let ok: Bool }
+        guard let reply = try? JSONDecoder().decode(Reply.self, from: data), reply.ok else {
+            return .invalidResponse
+        }
+        return nil
+    }
+}
+
+/// Standard responder-chain actions; the app remains an accessory menu bar host.
+func nativeEditMenu() -> NSMenu {
+    let menu = NSMenu(title: "Edit")
+    for (title, action, key) in [("Undo", "undo:", "z"), ("Redo", "redo:", "z"),
+                                ("Cut", "cut:", "x"), ("Copy", "copy:", "c"),
+                                ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
+        let item = NSMenuItem(title: title, action: NSSelectorFromString(action), keyEquivalent: key)
+        item.keyEquivalentModifierMask = title == "Redo" ? [.command, .shift] : [.command]
+        menu.addItem(item)
+    }
+    return menu
+}
+
+func installNativeEditMenu() {
+    let main = NSMenu()
+    let appItem = NSMenuItem()
+    let appMenu = NSMenu()
+    appMenu.addItem(withTitle: "Quit AI Usage Bar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    appItem.submenu = appMenu
+    main.addItem(appItem)
+    let editItem = NSMenuItem()
+    editItem.submenu = nativeEditMenu()
+    main.addItem(editItem)
+    NSApp.mainMenu = main
+}
+
+struct NativeKeySheet: View {
+    let metadata: NativeKeyMetadata
+    let saved: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var value = ""
+    @State private var saving = false
+    @State private var failure: String?
+    @FocusState private var keyFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("\(metadata.label) — \(metadata.secretLabel)").font(.headline)
+            Text("Default account").font(.caption).foregroundColor(.secondary)
+            if !metadata.note.isEmpty {
+                Text(metadata.note).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            Text("Saved keys are never shown. Enter a new key to set or replace this account's key.")
+                .font(.caption).foregroundColor(.secondary)
+            SecureField(metadata.secretLabel, text: $value)
+                .focused($keyFocused).disabled(saving).onSubmit(save)
+            Text("Paste with ⌘V. Use ⌘A to replace the entered text.")
+                .font(.caption).foregroundColor(.secondary)
+            if !value.isEmpty && nativeKeyRequest(value) == nil {
+                Text(NativeKeyError.invalidInput.message).font(.caption).foregroundColor(.red)
+            }
+            Text(metadata.sourceHint).font(.caption).foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("After saving, the menu checks usage on its next refresh.")
+                .font(.caption).foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let failure { Text(failure).font(.caption).foregroundColor(.red) }
+            HStack {
+                Button("Clear field") { value = ""; keyFocused = true }.disabled(saving || value.isEmpty)
+                Spacer()
+                Button("Cancel") { value = ""; dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
+                Button(saving ? "Saving…" : "Save", action: save)
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(saving || nativeKeyRequest(value) == nil)
+            }
+        }
+        .padding(20).frame(width: 420)
+        .interactiveDismissDisabled(saving)
+        .onAppear { keyFocused = true }
+        .onDisappear { value = "" }
+    }
+
+    private func save() {
+        guard !saving, nativeKeyRequest(value) != nil else { return }
+        guard let binary = resolveBinary("ai-usagebar") else {
+            failure = NativeKeyError.unavailable.message
+            return
+        }
+        failure = nil
+        saving = true
+        let candidate = value
+        DispatchQueue.global(qos: .userInitiated).async {
+            let error = saveNativeKey(binary: binary, id: metadata.id, value: candidate)
+            DispatchQueue.main.async {
+                saving = false
+                if let error { failure = error.message }
+                else { value = ""; saved(); dismiss() }
+            }
+        }
+    }
+}
+
 struct VendorCatalogEntry: Codable, Equatable, Identifiable {
     let id: String
     let name: String
@@ -1799,6 +2082,10 @@ struct VendorsSection: View {
     @State private var cliPresent: [String: Bool] = [:]
     @State private var checking = false
     @State private var enableFailure: String?
+    @State private var keyMetadata: [NativeKeyMetadata] = []
+    @State private var keyToEdit: NativeKeyMetadata?
+    @State private var keySettingsUnavailable = false
+    @State private var keySavedMessage: String?
 
     var body: some View {
         GroupBox("Vendors") {
@@ -1810,12 +2097,30 @@ struct VendorsSection: View {
                             Text(vendorStatusText(v, cliPresent: cliPresent[v.id])).font(.caption).foregroundColor(.secondary)
                         }
                         Spacer()
-                        Button(vendorButtonLabel(v, cliPresent: cliPresent[v.id])) { action(v) }
-                            .disabled(checking)
+                        if let metadata = keyMetadata.first(where: { $0.id == v.id }) {
+                            Button(metadata.inlineConfigured ? "Replace key…" : "Set key…") {
+                                keySavedMessage = nil
+                                keyToEdit = metadata
+                            }.disabled(checking)
+                            if !v.enabled || v.kind == "oauth" || v.kind == "local" {
+                                Button(vendorButtonLabel(v, cliPresent: cliPresent[v.id])) { action(v) }
+                                    .disabled(checking)
+                            }
+                        } else {
+                            Button(vendorButtonLabel(v, cliPresent: cliPresent[v.id])) { action(v) }
+                                .disabled(checking)
+                        }
                     }
                 }
                 if let enableFailure {
                     Text(enableFailure).font(.caption).foregroundColor(.red)
+                }
+                if let keySavedMessage {
+                    Text(keySavedMessage).font(.caption).foregroundColor(.secondary)
+                }
+                if keySettingsUnavailable {
+                    Text("Native key settings are unavailable. Check the CLI version and configuration; Configure (TUI) remains available.")
+                        .font(.caption).foregroundColor(.secondary)
                 }
                 if checking {
                     Text("checking…").font(.caption).foregroundColor(.secondary)
@@ -1824,18 +2129,27 @@ struct VendorsSection: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear(perform: refresh)
+        .sheet(item: $keyToEdit) { metadata in
+            NativeKeySheet(metadata: metadata) {
+                keySavedMessage = "Key saved. Usage will be checked on the next refresh."
+                refresh()
+            }
+        }
     }
 
     private func refresh() {
         checking = true
         DispatchQueue.global(qos: .userInitiated).async {
             let updated = fetchVendorCatalog() ?? vendorCatalog
+            let metadata = resolveBinary("ai-usagebar").flatMap { fetchNativeKeyMetadata(binary: $0) }
             var cli: [String: Bool] = [:]
             for v in updated {
                 if v.kind == "oauth" { cli[v.id] = cliInstalled(v.cli) }
             }
             DispatchQueue.main.async {
                 self.catalog = updated
+                self.keyMetadata = metadata ?? []
+                self.keySettingsUnavailable = metadata == nil
                 vendorCatalog = updated
                 self.cliPresent = cli
                 self.checking = false
@@ -2299,6 +2613,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         DEF.register(defaults: ["swapShortcutEnabled": true, "compactShortcutEnabled": true])
+        installNativeEditMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.title = "5h …"
         accounts.switchAccount = { [weak self] label, desktop in

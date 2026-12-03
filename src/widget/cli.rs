@@ -268,6 +268,12 @@ pub enum SettingsAction {
 
     /// Apply one JSON settings patch read from standard input.
     Apply,
+
+    /// Save one API key from stdin JSON, preserving unrelated settings.
+    SetKey {
+        /// API-key provider ID from `settings show`.
+        vendor: String,
+    },
 }
 
 #[derive(clap::Subcommand, Debug, Clone)]
@@ -890,6 +896,27 @@ mod tests {
 
         assert!(
             Cli::try_parse_from(["ai-usagebar", "--vendor", "kimi", "settings", "show",]).is_err()
+        );
+    }
+
+    #[test]
+    fn native_key_command_accepts_only_a_provider_argument() {
+        let cli = Cli::try_parse_from(["ai-usagebar", "settings", "set-key", "grok"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Settings {
+                action: SettingsAction::SetKey { vendor }
+            }) if vendor == "grok"
+        ));
+        assert!(
+            Cli::try_parse_from([
+                "ai-usagebar",
+                "settings",
+                "set-key",
+                "grok",
+                "synthetic-secret"
+            ])
+            .is_err()
         );
     }
 
