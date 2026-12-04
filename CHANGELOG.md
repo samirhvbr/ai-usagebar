@@ -15,10 +15,6 @@
 
 ### Fixed
 
-- The tray build script uses the active checkout when Cargo reuses it
-  across Git worktrees with a shared target directory.
-- The tray key-check regression waits for the first mock fetch to start
-  before reading its temporary config, avoiding Windows timing failures.
 - **Fork: widget test isolation.** The model and publisher tests run in a
   temporary Foundation home with a minimal environment.
 
@@ -31,6 +27,34 @@
   reachable from the checked commit. Unmerged upstream tags no longer force
   unrelated package-version bumps in this fork; imported released sections
   and version rollback remain protected.
+
+## [1.57.2] — 2026-12-04
+
+### Fixed
+
+- The tray key-check regression waits for the first mock fetch to start
+  before reading its temporary config, avoiding Windows timing failures.
+
+- Tray builds resolve the popover directory from the current Cargo invocation
+  when a compiled build script is reused across checkouts sharing a target
+  directory, instead of building or watching assets in the previous checkout.
+
+- Codex reset countdowns no longer move forward when cached usage reports only
+  `reset_after_seconds`. Relative deadlines use the cached reading's timestamp
+  across session, weekly, code-review, and named limits, including stale fallback
+  and rate-limit backoff; explicit `reset_at` timestamps keep their priority.
+
+- The TUI accepts bracketed terminal pastes in focused API-key fields instead
+  of dropping them. Pasted text cannot trigger dashboard shortcuts or settings
+  actions. Invalid or oversized pastes leave the field unchanged and show why.
+
+- **DeepSeek, Z.AI, DeepInfra, Kilo, Novita, Moonshot and Lyceum keep cached
+  readings tied to the resolved API key.** Replacing the default key or a
+  named account's key no longer displays the previous key's reading, either
+  fresh or as the stale fallback while the new key fails. Failures with the
+  same key still retain their last good reading, marked stale. Readings cached
+  before this change are fetched again once. A new key does not inherit
+  the old key's known rate-limit timer (#728).
 
 ## [1.57.1] — 2026-12-03
 
@@ -6052,7 +6076,8 @@ vendors. Highlights:
 - Live API smoke test suite (`make smoke`) that exercises the real
   undocumented endpoints to detect schema drift before users do.
 
-[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.1...HEAD
+[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.2...HEAD
+[1.57.2]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.1...v1.57.2
 [1.57.1]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.0...v1.57.1
 [1.57.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.56.0...v1.57.0
 [1.56.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.55.2...v1.56.0

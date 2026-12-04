@@ -1,7 +1,7 @@
 # Version — samirhvbr fork of ai-usagebar
 
-**Current version:** `0.8.2`
-**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `f8068062` (`v1.57.1`) — 81 commits of ours past it
+**Current version:** `0.8.3`
+**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `080cd821` (`v1.57.2`) — 82 commits of ours past it
 
 The **first semver in this file is ours**, and that is not cosmetic: everything
 that reads a version here takes the first one it finds. Pointing that at the
@@ -29,6 +29,17 @@ Where this fork's CI runs: [`docs/ci.md`](docs/ci.md).
 
 Newest first. Each `##` heading is literally the commit subject. The upstream's
 own changelog, where it has one, is left alone: it is their record, not ours.
+
+## 0.8.3 - adopt upstream v1.57.2 quota and TUI fixes
+
+Integrates upstream `080cd821e423adf38fe33e5c98453d0d259210b6`.
+This update brings credential-scoped API quota caches, stable Codex reset
+deadlines across live and cached readings, and bracketed paste support
+with feedback in compact TUI settings. Upstream now provides the tray
+build-script and key-check fixes previously carried by the fork.
+
+Preserves ShvIA, the native macOS key editor, the signed WidgetKit host,
+and the fork's GNOME aggregate controls.
 
 ## 0.8.2 - adopt upstream v1.57.1 provider and desktop fixes
 
