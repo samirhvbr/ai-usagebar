@@ -28,6 +28,59 @@
   unrelated package-version bumps in this fork; imported released sections
   and version rollback remain protected.
 
+## [1.58.0] — 2026-12-07
+
+### Added
+
+- On macOS, with the popover focused, Cmd+, opens Settings and Cmd+1 to Cmd+9
+  select the Nth provider tab of the Native dashboard. The Options menu and the
+  tab tooltips show the keys. A Global Shortcut set to the same keys wins.
+
+- Set `DEEPSEEK_CURRENCY=CNY` or `USD` to choose the DeepSeek balance
+  currency explicitly. When unset, DeepSeek still prefers USD and falls
+  back to CNY (#740).
+
+- **The GNOME desktop widget can sit on any monitor and list every provider.**
+  A Monitor setting places it on the n-th monitor (0 keeps the primary, and an
+  absent monitor falls back to it). Layout → List stacks the chosen providers
+  instead of showing tabs; when they do not fit the monitor's height, the card
+  stops there and the list scrolls under the first header.
+
+### Fixed
+
+- The legacy macOS menu bar honors scalar config preferences, including
+  `show_default_account`, when TOML section headers have trailing comments
+  or the file uses Windows (CRLF) line endings.
+
+- `cargo binstall` selects macOS release archives on Macs. The CLI and TUI
+  installation instructions also select the binaries shipped in the Linux
+  archives.
+
+- **SuperGrok selects a current first-party Grok Build login.** Direct
+  billing calls ignore other tools' sign-ins and keep supporting Grok
+  Build's documented older login record. If neither first-party record is
+  available, ai-usagebar still tries the CLI's billing extension (#735).
+
+- Droid, Grok Bot and Model Studio honor rate limits when the cached reading
+  belongs to a previous login. Polls no longer extend the 429 cooldown after
+  switching accounts; usable readings still appear as stale.
+
+- **Synthetic, DeepRelay, Experiential Labs, MartLLM and Ollama keep cached
+  readings tied to the API key.** Replacing the key no longer displays the
+  previous key's reading, either fresh or as the stale fallback while the new
+  key fails. Failures with the same key still retain their last good reading,
+  marked stale. Readings cached before this change are fetched again once,
+  after any active rate-limit timer. A new key does not inherit the old key's
+  known rate-limit timer, and an unreadable Ollama cache no longer bypasses an
+  active one (#738).
+
+### Security
+
+- Require `serde_json` 1.0.157 or later for fixes to raw JSON validation
+  and stack exhaustion when parsing untrusted JSON
+  ([RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html),
+  [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html)).
+
 ## [1.57.2] — 2026-12-04
 
 ### Fixed
@@ -6076,7 +6129,8 @@ vendors. Highlights:
 - Live API smoke test suite (`make smoke`) that exercises the real
   undocumented endpoints to detect schema drift before users do.
 
-[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.2...HEAD
+[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.58.0...HEAD
+[1.58.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.2...v1.58.0
 [1.57.2]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.1...v1.57.2
 [1.57.1]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.0...v1.57.1
 [1.57.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.56.0...v1.57.0

@@ -43,7 +43,8 @@ codebase.
 - A vendor that answers HTTP 429 is left alone for five minutes: the last good
   snapshot keeps showing marked as stale, or the entry reads "rate limited; next attempt in 4m"
   and no request is made until then (every vendor on the shared cache; Nous
-  Research has its own path).
+  Research has its own path). Droid, Grok Bot and Model Studio keep this wait
+  when a cached reading belongs to a previous login and cannot be reused.
 - `--pretty`, `--watch N`, and `make smoke` help with local testing and API
   response changes.
 
@@ -202,12 +203,18 @@ The `-bin` variant downloads the same x86_64 ELF that CI built and tested. The s
 
 ### Other Linux / macOS (crates.io)
 
+Install the CLI and TUI in `~/.cargo/bin/` with either command.
+
 ```bash
-cargo install ai-usagebar                # compile from source (needs rustup)
-cargo binstall ai-usagebar               # download prebuilt binary (needs cargo-binstall, no rustup)
+cargo install ai-usagebar --bin ai-usagebar --bin ai-usagebar-tui
+cargo binstall ai-usagebar --bin ai-usagebar --bin ai-usagebar-tui
 ```
 
-`cargo binstall` fetches the same x86_64 / aarch64 Linux tarball the AUR `-bin` package uses. Both install `ai-usagebar` + `ai-usagebar-tui` to `~/.cargo/bin/`.
+Source installation needs a Rust toolchain. With `cargo-binstall` installed,
+the second command downloads the prebuilt archive for your OS and
+architecture. Select both binaries explicitly because the Linux archive
+contains only the CLI and TUI. For the bundled macOS menu bar app, see the
+[macOS installation guide](macos/INSTALL.md).
 
 ### From source
 
@@ -297,7 +304,7 @@ Keychain entry is checked only after the env var and any inline key miss.
 | GitHub Copilot | GitHub CLI OAuth | Run `gh auth login --web`, then choose GitHub Copilot as the primary provider in Settings. ai-usagebar gets the token only with `gh auth token`; `GITHUB_COPILOT_TOKEN` is an optional explicit override. |
 | Z.AI | API key (`ZAI_API_KEY` env or `[zai] api_key` in config) | Set either. |
 | OpenRouter | API key (`OPENROUTER_API_KEY` env or `[openrouter] api_key` in config) | Set either. Multiple keys: one `[[openrouter.accounts]]` entry each. |
-| DeepSeek | API key (`DEEPSEEK_API_KEY` or config) | Set either and opt in. |
+| DeepSeek | API key (`DEEPSEEK_API_KEY` or config) | Set either and opt in. Set `DEEPSEEK_CURRENCY=CNY` or `USD` to choose the balance currency; otherwise USD is preferred when available. |
 | DeepInfra | API key (`DEEPINFRA_API_KEY` or config) | Set either and opt in. Reports prepaid balance and current-month spend. |
 | Kimi | Existing Kimi Code CLI login **or** API key (`KIMI_API_KEY` or config) | Opt in, then either log in with `kimi` (nothing to paste) or set an API key, which wins when present. A Kimi For Coding subscription can issue one at kimi.com/code/console. |
 | Kilo | API key (`KILO_API_KEY` env or `[kilo] api_key` in config) | Set either. Opt-in. For a team balance, also set `[kilo] organization_id`; omit it for the personal balance. |
@@ -578,8 +585,9 @@ For each API-key vendor, ai-usagebar checks in this order:
 - SuperGrok credentials stay inside Grok Build. ai-usagebar reads the login's
   `key` from `auth.json` and uses it in the outgoing `Authorization` headers
   of the billing request and the remaining-resets RPC; it never copies,
-  caches, refreshes, or writes that key back. Auth/config files are also
-  hashed as opaque bytes to separate caches between logins.
+  caches, refreshes, or writes that key back. The direct requests use only a
+  current first-party Grok Build login, not other entries in the same file.
+  Auth/config files are hashed as opaque bytes to separate caches between logins.
 - Cursor's `state.vscdb` and `cursor-agent` fallback `auth.json` are read-only.
 - Antigravity's keyring entry and CLI OAuth file are read-only. A refreshed
   access token goes to `antigravity/oauth.json` in the cache dir (mode `600` on

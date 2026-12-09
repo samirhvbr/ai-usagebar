@@ -1,7 +1,7 @@
 # Version — samirhvbr fork of ai-usagebar
 
-**Current version:** `0.8.3`
-**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `080cd821` (`v1.57.2`) — 82 commits of ours past it
+**Current version:** `0.8.4`
+**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `2c3d2e1e` (`v1.58.0`) — 83 commits of ours past it
 
 The **first semver in this file is ours**, and that is not cosmetic: everything
 that reads a version here takes the first one it finds. Pointing that at the
@@ -29,6 +29,18 @@ Where this fork's CI runs: [`docs/ci.md`](docs/ci.md).
 
 Newest first. Each `##` heading is literally the commit subject. The upstream's
 own changelog, where it has one, is left alone: it is their record, not ours.
+
+## 0.8.4 - adopt upstream v1.58.0 desktop and provider fixes
+
+Integrates upstream `2c3d2e1e6a24e7c173cf7a0d1126db630e70cdd0`, the
+current v1.58.0 tag with the patched serde_json dependency. Includes the
+merged macOS configuration parser, provider cooldown, and cargo-binstall
+fixes. The release also adds GNOME desktop widget layouts and monitor
+selection, macOS popover shortcuts, and DeepSeek currency selection.
+
+Preserves ShvIA, native macOS key entry, the signed WidgetKit host, and
+GNOME aggregate controls. The GNOME layout tests cover both the new
+desktop widget and the fork's existing aggregate panel.
 
 ## 0.8.3 - adopt upstream v1.57.2 quota and TUI fixes
 
