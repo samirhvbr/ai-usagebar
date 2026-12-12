@@ -1,7 +1,7 @@
 # Version — samirhvbr fork of ai-usagebar
 
-**Current version:** `0.8.4`
-**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `2c3d2e1e` (`v1.58.0`) — 83 commits of ours past it
+**Current version:** `0.8.5`
+**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `e82938a9` (after `v1.58.0`) — 84 commits of ours past it
 
 The **first semver in this file is ours**, and that is not cosmetic: everything
 that reads a version here takes the first one it finds. Pointing that at the
@@ -29,6 +29,17 @@ Where this fork's CI runs: [`docs/ci.md`](docs/ci.md).
 
 Newest first. Each `##` heading is literally the commit subject. The upstream's
 own changelog, where it has one, is left alone: it is their record, not ours.
+
+## 0.8.5 - sync upstream pacing and DeepSeek currency settings
+
+Integrates upstream `e82938a9fad08ae75c7e70ce3a0959303164b7a1`, a
+CI-verified revision after v1.58.0. Includes a persistent DeepSeek currency
+setting, scaling for custom rows, Codex and Kimi pacing, and fixes for
+rate-limit cooldowns and transient token refresh errors.
+
+Preserves ShvIA, the signed macOS WidgetKit host, native key entry, and
+the fork's GNOME aggregate controls. Upstream's published version fields
+continue to report 1.58.0.
 
 ## 0.8.4 - adopt upstream v1.58.0 desktop and provider fixes
 

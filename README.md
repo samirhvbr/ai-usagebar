@@ -43,8 +43,8 @@ codebase.
 - A vendor that answers HTTP 429 is left alone for five minutes: the last good
   snapshot keeps showing marked as stale, or the entry reads "rate limited; next attempt in 4m"
   and no request is made until then (every vendor on the shared cache; Nous
-  Research has its own path). Droid, Grok Bot and Model Studio keep this wait
-  when a cached reading belongs to a previous login and cannot be reused.
+  Research has its own path). When a cached reading cannot be reused, for
+  example because it belongs to a different account, the cooldown still applies.
 - `--pretty`, `--watch N`, and `make smoke` help with local testing and API
   response changes.
 
@@ -304,7 +304,7 @@ Keychain entry is checked only after the env var and any inline key miss.
 | GitHub Copilot | GitHub CLI OAuth | Run `gh auth login --web`, then choose GitHub Copilot as the primary provider in Settings. ai-usagebar gets the token only with `gh auth token`; `GITHUB_COPILOT_TOKEN` is an optional explicit override. |
 | Z.AI | API key (`ZAI_API_KEY` env or `[zai] api_key` in config) | Set either. |
 | OpenRouter | API key (`OPENROUTER_API_KEY` env or `[openrouter] api_key` in config) | Set either. Multiple keys: one `[[openrouter.accounts]]` entry each. |
-| DeepSeek | API key (`DEEPSEEK_API_KEY` or config) | Set either and opt in. Set `DEEPSEEK_CURRENCY=CNY` or `USD` to choose the balance currency; otherwise USD is preferred when available. |
+| DeepSeek | API key (`DEEPSEEK_API_KEY` or config) | Set either and opt in. Set `[deepseek] currency = "CNY"` or `"USD"` to choose the balance currency; `DEEPSEEK_CURRENCY` is the fallback when config omits it. Otherwise USD is preferred when available. |
 | DeepInfra | API key (`DEEPINFRA_API_KEY` or config) | Set either and opt in. Reports prepaid balance and current-month spend. |
 | Kimi | Existing Kimi Code CLI login **or** API key (`KIMI_API_KEY` or config) | Opt in, then either log in with `kimi` (nothing to paste) or set an API key, which wins when present. A Kimi For Coding subscription can issue one at kimi.com/code/console. |
 | Kilo | API key (`KILO_API_KEY` env or `[kilo] api_key` in config) | Set either. Opt-in. For a team balance, also set `[kilo] organization_id`; omit it for the personal balance. |
@@ -539,6 +539,7 @@ label = "Requests"
 used = "/usage/requests/used"    # numbers or numeric strings
 limit = "/usage/requests/limit"  # or percent = "/usage/pct" instead of used + limit
 currency = "USD"                 # optional; formats used and limit as money
+# scale = 0.01                   # optional; multiplies the amounts shown, e.g. cents to dollars
 resets_at = "/usage/requests/reset_at"   # RFC 3339, epoch seconds or epoch ms
 window_secs = 86400              # window length; reported as `window_secs` for pacing
 
@@ -546,12 +547,15 @@ window_secs = 86400              # window length; reported as `window_secs` for 
 label = "Balance"
 value = "/balance"               # string, number or boolean
 currency = "USD"                 # optional; when set, value must be numeric
+# scale = 0.01                   # optional; same as above, and value must be numeric
 ```
 
 Each metric renders as a meter with the usual severity colours; texts render
 as one-line rows. `currency` accepts a three-letter uppercase code. Known
 currencies use their symbol; other codes follow the amount (for example,
 `3.50 SEK`). A metric cannot combine `currency` with a ready-made `percent`.
+`scale` converts the numbers a row shows; see
+[Converting units with `scale`](#converting-units-with-scale).
 `brand` lets supporting frontends, currently the Omarchy
 widget, draw a built-in vendor's mark for the custom entry; omit it to keep the
 `short_name` tag. The cache under `<cache>/ai-usagebar/custom/<id>` holds the
@@ -566,6 +570,42 @@ requests; no scripting. Custom providers appear in the TUI, in `usage --json`,
 and in every frontend that reads `usage --json`, but not in the Waybar
 widget's `--vendor` list, the TUI Settings overlay, `[ui] primary`, or the
 `vendors` catalog.
+
+#### Converting units with `scale`
+
+A custom row shows the number the API sent. That is wrong to read when the API
+counts in a smaller unit than the one you think in, such as cents, or writes a
+percentage as a fraction. `currency` does not help there, because it only adds
+the symbol and two decimals: 1250 cents with `currency = "USD"` reads
+`$1250.00`. `scale` multiplies the number before it is shown.
+
+| The API sends | Row settings | Without `scale` | With `scale` |
+|-|-|-|-|
+| `1250` (cents) | text row, `currency = "USD"`, `scale = 0.01` | `$1250.00` | `$12.50` |
+| `900` of `4000` (cents) | metric, `currency = "USD"`, `scale = 0.01` | 23%, `$900.00 of $4000.00` | 23%, `$9.00 of $40.00` |
+| `0.71` (a fraction) | metric, `percent = "/fraction"`, `scale = 100` | 1% | 71% |
+
+For example, a balance in cents:
+
+```toml
+[[custom.texts]]
+label = "Balance"
+value = "/balance_cents"
+currency = "USD"
+scale = 0.01
+```
+
+Rules:
+
+- On a metric with `used` and `limit`, `scale` changes only the amounts shown.
+  The percentage is computed from the numbers as the API sent them, so a scale
+  never moves the meter. With `percent`, it applies to that number.
+- On a text row, the value must be a number or a numeric string.
+- It must be positive and finite. Omit it to show numbers as they arrive.
+- It never applies to `resets_at`, which already accepts seconds and
+  milliseconds.
+- Changing it takes effect on the next refresh: a cached reading made with a
+  different `scale` is neither reused nor shown as a stale fallback.
 
 ### Credential resolution order (for API-key vendors)
 

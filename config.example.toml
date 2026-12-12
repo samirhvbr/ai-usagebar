@@ -90,12 +90,17 @@
 # limit = "/requests/limit"
 # # percent = "/requests/pct"    # ...or a ready-made percentage instead of both
 # # currency = "USD"             # optional 3-letter uppercase code; formats both as money
+# # scale = 0.01                 # optional; multiplies the amounts shown (0.01 turns cents
+#                                # into dollars; the percentage still comes from the raw
+#                                # numbers), or `percent` itself (100 turns 0.71 into 71%).
+#                                # See README, "Converting units with `scale`"
 # resets_at = "/requests/reset"  # RFC 3339 string, or epoch seconds / milliseconds
 # window_secs = 3600             # window length for pacing (>= 60)
 # [[custom.texts]]               # a free-text row
 # label = "Tier"
 # value = "/account/tier"        # string, number or boolean
 # # currency = "USD"             # optional 3-letter uppercase code; numeric values only
+# # scale = 0.01                 # optional; multiplies the value; numeric values only
 #
 # Muse Code subscription quota is now a native provider: see [muse-code]
 # below and docs/muse-code.md. Legacy custom counters may retain id = "muse"
@@ -377,13 +382,14 @@ api_key_env = "OPENROUTER_API_KEY"
 
 [deepseek]
 # Disabled by default — enable once you've set a key (env var or inline).
-# Set DEEPSEEK_CURRENCY=CNY or USD in the app's environment to select that
-# currency explicitly. Unset it to prefer USD and use CNY when USD is absent.
 # Saving a key in the Settings overlay writes the inline fallback AND flips
 # `enabled` to true; clearing the field removes the inline key again.
 enabled = false
 api_key_env = "DEEPSEEK_API_KEY"  # checked first; if set + non-empty, used
 # api_key = "sk-..."              # fallback; chmod 600 the file if you use it
+# currency = "CNY"               # USD or CNY, case-insensitive; applies to all accounts
+# An explicit currency overrides DEEPSEEK_CURRENCY in the app's environment.
+# Omit both to prefer USD and use CNY when USD is absent. No conversion is done.
 # Turn the balance into a meter by stating the tank size — see the
 # "Account-balance vendors" note below for both settings.
 # display_limit = 200             # e.g. a $200 top-up you want to burn down

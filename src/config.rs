@@ -2762,6 +2762,95 @@ pub struct CustomTextSpec {
     pub currency: Option<String>,
 }
 
+/// The optional `scale` of every `[[custom]]` row, keyed by provider `id`.
+///
+/// `scale` is written on the row in `config.toml`, but it is not a field of
+/// [`CustomMetricSpec`] or [`CustomTextSpec`]: the app reads it alongside those
+/// public types without changing their struct literals or `Eq` impls.
+#[derive(Clone, Default)]
+pub(crate) struct CustomScales {
+    by_provider: BTreeMap<String, CustomRowScales>,
+}
+
+/// The `scale` factors of one provider's rows, keyed by row label (labels are
+/// unique within `metrics` and within `texts`). Empty when no row sets one.
+#[derive(Debug, Clone, Default, Serialize)]
+pub(crate) struct CustomRowScales {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    metrics: BTreeMap<String, f64>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    texts: BTreeMap<String, f64>,
+}
+
+static NO_SCALES: CustomRowScales = CustomRowScales {
+    metrics: BTreeMap::new(),
+    texts: BTreeMap::new(),
+};
+
+impl CustomScales {
+    fn from_fields(custom: Vec<CustomRuntimeFields>) -> Result<Self> {
+        fn scaled(
+            section: &str,
+            kind: &str,
+            rows: Vec<CustomRuntimeRow>,
+        ) -> Result<BTreeMap<String, f64>> {
+            rows.into_iter()
+                .filter_map(|row| Some((row.label, row.scale?)))
+                .map(|(label, scale)| {
+                    validate_scale(section, &format!("{kind} {label:?}"), scale)?;
+                    Ok((label, scale))
+                })
+                .collect()
+        }
+
+        let mut by_provider = BTreeMap::new();
+        for provider in custom {
+            let section = format!("[[custom]] id = {:?}", provider.id);
+            let rows = CustomRowScales {
+                metrics: scaled(&section, "metric", provider.metrics)?,
+                texts: scaled(&section, "text", provider.texts)?,
+            };
+            if !rows.is_empty() {
+                by_provider.insert(provider.id, rows);
+            }
+        }
+        Ok(Self { by_provider })
+    }
+
+    /// The scales of the provider with this `id`; empty when it has none.
+    pub(crate) fn for_provider(&self, id: &str) -> &CustomRowScales {
+        self.by_provider.get(id).unwrap_or(&NO_SCALES)
+    }
+
+    /// Sets the `scale` of the metric labelled `label` on provider `id`.
+    #[cfg(test)]
+    pub(crate) fn set_metric(&mut self, id: &str, label: &str, scale: f64) {
+        let rows = self.by_provider.entry(id.to_string()).or_default();
+        rows.metrics.insert(label.to_string(), scale);
+    }
+
+    /// Sets the `scale` of the text row labelled `label` on provider `id`.
+    #[cfg(test)]
+    pub(crate) fn set_text(&mut self, id: &str, label: &str, scale: f64) {
+        let rows = self.by_provider.entry(id.to_string()).or_default();
+        rows.texts.insert(label.to_string(), scale);
+    }
+}
+
+impl CustomRowScales {
+    pub(crate) fn metric(&self, label: &str) -> Option<f64> {
+        self.metrics.get(label).copied()
+    }
+
+    pub(crate) fn text(&self, label: &str) -> Option<f64> {
+        self.texts.get(label).copied()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.metrics.is_empty() && self.texts.is_empty()
+    }
+}
+
 impl CustomProviderConfig {
     /// The TOML locator for error messages: `[[custom]] id = "mytool"`.
     pub fn section_label(&self) -> String {
@@ -3020,6 +3109,15 @@ fn validate_currency(section: &str, context: &str, currency: &str) -> Result<()>
     Ok(())
 }
 
+fn validate_scale(section: &str, context: &str, scale: f64) -> Result<()> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(AppError::Other(format!(
+            "{section}: {context} scale must be a positive, finite number, got {scale}"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_header_name(section: &str, field: &str, name: &str) -> Result<()> {
     if name.is_empty() || reqwest::header::HeaderName::from_bytes(name.as_bytes()).is_err() {
         return Err(AppError::Other(format!(
@@ -3094,9 +3192,68 @@ pub(crate) fn is_valid_env_var_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-impl Config {
-    /// Load from `~/.config/ai-usagebar/config.toml`. Returns defaults if the
-    /// file doesn't exist; errors only on actual parse failures.
+/// Application settings loaded together with the library's public config.
+/// File-only preferences can evolve without changing existing struct literals.
+#[derive(Clone, Default)]
+pub struct RuntimeConfig {
+    config: Config,
+    pub(crate) preferences: RuntimePreferences,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct RuntimePreferences {
+    pub(crate) deepseek_currency: Option<crate::deepseek::types::CurrencyPreference>,
+    pub(crate) custom_scales: CustomScales,
+}
+
+impl std::ops::Deref for RuntimeConfig {
+    type Target = Config;
+
+    fn deref(&self) -> &Config {
+        &self.config
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RuntimeConfigFields {
+    deepseek: DeepseekRuntimeFields,
+    custom: Vec<CustomRuntimeFields>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct DeepseekRuntimeFields {
+    currency: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct CustomRuntimeFields {
+    id: String,
+    metrics: Vec<CustomRuntimeRow>,
+    texts: Vec<CustomRuntimeRow>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct CustomRuntimeRow {
+    label: String,
+    scale: Option<f64>,
+}
+
+fn parse_config_toml<T: serde::de::DeserializeOwned>(input: &str) -> Result<T> {
+    toml::from_str(input).map_err(|mut error| {
+        let span = error.span();
+        // Retain the field path and position without quoting source lines.
+        error.set_input(None);
+        let summary = toml_error_summary(input, span, &error.to_string());
+        AppError::Other(format!("config.toml: {summary}"))
+    })
+}
+
+impl RuntimeConfig {
+    /// Load the resolved config file or use defaults when it is absent.
     pub fn load() -> Result<Self> {
         let Some(path) = resolved_path() else {
             return Ok(Self::default());
@@ -3104,22 +3261,24 @@ impl Config {
         Self::load_from(&path)
     }
 
-    pub fn load_from(path: &std::path::Path) -> Result<Self> {
+    /// Read the public config and application preferences from one file snapshot.
+    pub fn load_from(path: &Path) -> Result<Self> {
         match std::fs::read_to_string(path) {
             Ok(s) => {
-                let mut config: Self = toml::from_str(&s).map_err(|mut e| {
-                    let span = e.span();
-                    // Without its input the error's `Display` drops the quoted
-                    // line but keeps the key path, `in deepseek.headline`.
-                    e.set_input(None);
-                    let summary = toml_error_summary(&s, span, &e.to_string());
-                    AppError::Other(format!("config.toml: {summary}"))
-                })?;
+                let mut config: Config = parse_config_toml(&s)?;
+                let fields: RuntimeConfigFields = parse_config_toml(&s)?;
+                let deepseek_currency = fields
+                    .deepseek
+                    .currency
+                    .as_deref()
+                    .map(crate::deepseek::types::CurrencyPreference::from_config_value)
+                    .transpose()?;
                 // `~` is shell syntax, not path syntax: `PathBuf` keeps it
                 // literally, so a documented `credentials_path = "~/..."`
                 // silently pointed at a directory named `~`.
                 config.expand_paths();
                 config.validate()?;
+                let custom_scales = CustomScales::from_fields(fields.custom)?;
                 #[cfg(unix)]
                 config.protect_inline_secrets(path)?;
                 // A custom provider's token variable is as secret as any
@@ -3127,11 +3286,28 @@ impl Config {
                 // not inherit it. Nor a named account's, or a renamed one.
                 crate::vendor::register_secret_env_vars(&config.custom_secret_env_vars());
                 crate::vendor::register_secret_env_vars(&config.provider_secret_env_vars());
-                Ok(config)
+                Ok(Self {
+                    config,
+                    preferences: RuntimePreferences {
+                        deepseek_currency,
+                        custom_scales,
+                    },
+                })
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(AppError::io_at(path, e)),
         }
+    }
+}
+
+impl Config {
+    /// Load the resolved config file or use defaults when it is absent.
+    pub fn load() -> Result<Self> {
+        RuntimeConfig::load().map(|loaded| loaded.config)
+    }
+
+    pub fn load_from(path: &Path) -> Result<Self> {
+        RuntimeConfig::load_from(path).map(|loaded| loaded.config)
     }
 
     fn expand_paths(&mut self) {
@@ -4737,6 +4913,53 @@ enabled = false
         let file = write_toml("[deepseek]\nheadline = \"dollars\"\n");
         let error = Config::load_from(file.path()).unwrap_err().to_string();
         assert!(error.contains("headline"), "{error}");
+    }
+
+    #[test]
+    fn deepseek_currency_survives_loading_and_unrelated_settings_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        use crate::deepseek::types::CurrencyPreference::{Cny, Usd};
+        for (currency, expected) in [("USD", Usd), ("cny", Cny), (" CnY ", Cny)] {
+            let section = format!(
+                "[deepseek]\ncurrency = {currency:?} # balance units\ndisplay_limit = 200\n"
+            );
+            std::fs::write(&path, &section).unwrap();
+            let loaded = RuntimeConfig::load_from(&path).unwrap();
+            assert_eq!(loaded.preferences.deepseek_currency, Some(expected));
+
+            set_tray_value(&path, "refresh_minutes", Some(10.into())).unwrap();
+            assert!(std::fs::read_to_string(&path).unwrap().contains(&section));
+            let reloaded = RuntimeConfig::load_from(&path).unwrap();
+            assert_eq!(reloaded.preferences.deepseek_currency, Some(expected));
+            assert_eq!(reloaded.deepseek.display_limit, Some(200.0));
+            assert_eq!(reloaded.tray.refresh_minutes(), 10);
+        }
+    }
+
+    #[test]
+    fn deepseek_currency_rejects_unsupported_config_values() {
+        for currency in ["", " ", "EUR", "auto", "CNYY"] {
+            let file = write_toml(&format!("[deepseek]\ncurrency = {currency:?}\n"));
+            let error = Config::load_from(file.path()).unwrap_err().to_string();
+            assert!(error.contains("[deepseek] currency"), "{error}");
+        }
+    }
+
+    #[test]
+    fn deepseek_currency_rejects_non_string_without_quoting_the_config() {
+        let file = write_toml("[deepseek]\napi_key = 'test-only-inline-value'\ncurrency = 42\n");
+        let error = Config::load_from(file.path()).unwrap_err().to_string();
+        assert!(error.contains("deepseek.currency"), "{error}");
+        assert!(!error.contains("test-only-inline-value"), "{error}");
+    }
+
+    #[test]
+    fn deepseek_without_currency_has_no_explicit_preference() {
+        let file = write_toml("[deepseek]\nenabled = true\n");
+        let loaded = RuntimeConfig::load_from(file.path()).unwrap();
+        assert_eq!(loaded.preferences.deepseek_currency, None);
+        assert!(loaded.deepseek.enabled);
     }
 
     /// `[openrouter]` has no tank at all. The API reports credits purchased, so
@@ -7594,6 +7817,109 @@ url = "https://example.test/u"
         let config = Config::load_from(write_toml(&toml).path()).unwrap();
         assert_eq!(config.custom[0].metrics[0].currency.as_deref(), Some("USD"));
         assert_eq!(config.custom[0].texts[0].currency.as_deref(), Some("EUR"));
+    }
+
+    #[test]
+    fn custom_metric_and_text_parse_scale() {
+        // A TOML integer is as good as a float here.
+        let toml = custom_with("window_secs = 3600\n", "window_secs = 3600\nscale = 100\n")
+            .replace("value = \"/tier\"\n", "value = \"/tier\"\nscale = 0.01\n");
+        let config = RuntimeConfig::load_from(write_toml(&toml).path()).unwrap();
+        let custom = &config.custom[0];
+        let scales = config.preferences.custom_scales.for_provider(&custom.id);
+        assert_eq!(scales.metric(&custom.metrics[0].label), Some(100.0));
+        assert_eq!(scales.text(&custom.texts[0].label), Some(0.01));
+        // The rows themselves keep their 1.x shape and know nothing of it.
+        assert_eq!(
+            Config::load_from(write_toml(CUSTOM_BLOCK).path())
+                .unwrap()
+                .custom,
+            config.custom
+        );
+    }
+
+    #[test]
+    fn custom_row_types_keep_their_1x_shape_and_eq() {
+        // `scale` lives in `CustomScales` so these stay buildable with an
+        // exhaustive struct literal and keep `Eq`. A new field fails here.
+        fn assert_eq_impl<T: Eq>() {}
+        assert_eq_impl::<CustomProviderConfig>();
+        assert_eq_impl::<CustomMetricSpec>();
+        assert_eq_impl::<CustomTextSpec>();
+        let _ = CustomMetricSpec {
+            label: String::new(),
+            used: None,
+            limit: None,
+            percent: None,
+            resets_at: None,
+            window_secs: None,
+            currency: None,
+        };
+        let _ = CustomTextSpec {
+            label: String::new(),
+            value: String::new(),
+            currency: None,
+        };
+    }
+
+    #[test]
+    fn custom_scales_are_empty_without_a_scale_key() {
+        let config = RuntimeConfig::load_from(write_toml(CUSTOM_BLOCK).path()).unwrap();
+        assert!(
+            config
+                .preferences
+                .custom_scales
+                .for_provider(&config.custom[0].id)
+                .is_empty()
+        );
+        assert!(config.preferences.custom_scales.by_provider.is_empty());
+    }
+
+    #[test]
+    fn unrelated_settings_edits_keep_custom_scale_and_its_comment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let source = custom_with(
+            "window_secs = 3600\n",
+            "window_secs = 3600\nscale = 0.01 # API sends cents\n",
+        );
+        std::fs::write(&path, source).unwrap();
+        set_tray_value(&path, "refresh_minutes", Some(10.into())).unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("scale = 0.01 # API sends cents")
+        );
+        let loaded = RuntimeConfig::load_from(&path).unwrap();
+        let rows = loaded.preferences.custom_scales.for_provider("mytool");
+        assert_eq!(rows.metric("Requests"), Some(0.01));
+        assert_eq!(loaded.tray.refresh_minutes(), 10);
+    }
+
+    #[test]
+    fn a_scale_that_is_not_a_number_is_a_located_parse_error() {
+        let toml = custom_with(
+            "window_secs = 3600\n",
+            "window_secs = 3600\nscale = \"x\"\n",
+        );
+        let msg = custom_error(&toml);
+        assert!(msg.starts_with("config.toml: line "), "{msg}");
+    }
+
+    #[test]
+    fn custom_rejects_a_scale_that_is_not_positive_and_finite() {
+        for scale in ["0", "-1.5", "inf", "nan"] {
+            let metric = custom_with(
+                "window_secs = 3600\n",
+                &format!("window_secs = 3600\nscale = {scale}\n"),
+            );
+            assert_custom_rejected(&metric, "metric \"Requests\" scale must be");
+            let text = custom_with(
+                "value = \"/tier\"\n",
+                &format!("value = \"/tier\"\nscale = {scale}\n"),
+            );
+            assert_custom_rejected(&text, "text \"Tier\" scale must be");
+        }
     }
 
     #[test]
