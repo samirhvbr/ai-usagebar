@@ -86,6 +86,7 @@ import {
   popoverShortcut,
   tabShortcutDigit,
   shortcutBlocked,
+  escapeAction,
   defaultStars,
   toggleStar,
   metricRowKey,
@@ -1202,6 +1203,56 @@ assert.equal(resetAlternate(badStampRow, 'exact', resetNow, utc), '');
   assert.match(chrome, /shortcut=\{payload\.os === "macos" \? "⌘," : undefined\}/);
 }
 
+// --- escapeAction -----------------------------------------------------------------
+
+{
+  const press = (key = 'Escape') => ({
+    key, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; },
+  });
+  let event = press();
+  assert.equal(escapeAction(event, { screen: 'dashboard', inMenu: false }), 'close');
+  assert.equal(event.defaultPrevented, true, 'a close consumes Escape');
+  event = press();
+  assert.equal(escapeAction(event, { screen: 'customize', inMenu: false }), 'back');
+  assert.equal(event.defaultPrevented, true, 'a back consumes Escape');
+  event = press();
+  assert.equal(escapeAction(event, { screen: 'dashboard', inMenu: true }), 'close', 'the dashboard closes even from a menu');
+  assert.equal(event.defaultPrevented, true);
+  event = press();
+  assert.equal(escapeAction(event, { screen: 'settings', inMenu: true }), null, 'a menu outside the dashboard owns Escape');
+  assert.equal(event.defaultPrevented, false);
+  for (const screen of ['dashboard', 'customize', 'provider']) {
+    event = press();
+    assert.equal(escapeAction(event, { screen, inMenu: false, inDrag: true }), null, 'Escape leaves the current screen during a drag');
+    assert.equal(event.defaultPrevented, true, 'the host does not handle a drag cancellation');
+  }
+  event = press('Enter');
+  assert.equal(escapeAction(event, { screen: 'dashboard', inMenu: false }), null);
+  assert.equal(event.defaultPrevented, false);
+  assert.equal(escapeAction(null, { screen: 'dashboard', inMenu: false }), null);
+  assert.equal(escapeAction(undefined, { screen: 'dashboard', inMenu: false }), null);
+
+  // No DOM runner here: pin the wiring in App.tsx and the header buttons.
+  const app = readFileSync(new URL('./src/App.tsx', import.meta.url), 'utf8');
+  assert.match(app, /querySelector\("\[data-tray-drag-active\]"\)/);
+  assert.match(app, /escapeAction\(event, \{ screen, inMenu, inDrag \}\)/);
+  const dnd = readFileSync(new URL('./src/components/dnd.tsx', import.meta.url), 'utf8');
+  assert.match(dnd, /data-tray-drag-active=\{isDragging \|\| undefined\}/);
+  const section = readFileSync(
+    new URL('./src/components/ProviderSection.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.ok(
+    !section.includes('onKeyDown={(event) => event.stopPropagation()}'),
+    'header buttons must not swallow Escape',
+  );
+  assert.equal(
+    section.split('if (event.key !== "Escape") event.stopPropagation();').length - 1,
+    3,
+    'three header handlers let Escape bubble',
+  );
+}
+
 // --- ShortcutRecorder wiring guard -----------------------------------------------
 // The macOS tray is a WKWebView, and WebKit does not focus a <button> when it is
 // clicked (WebKit bug 22261), so the recorder must capture the chord on `document`
@@ -1620,6 +1671,33 @@ assert.equal(quotaAlternate(null, 'left'), '');
   assert.equal(visibleRowsFor(card, { collapsed: false }).length, 4);
   assert.equal(metricCount(card), 4);
   assert.ok(card.rows.every((r) => r.modelPool === false), 'no row claims to be a model pool');
+
+  // Saved layouts used the old pool name in stars and row visibility.
+  const session = 'metric:Claude & GPT OSS (Session)';
+  const weekly = 'metric:Claude & GPT OSS (Weekly)';
+  const layout = normalizeLayout({
+    stars: { antigravity: [session], 'antigravity@work': [weekly], other: [session] },
+    rows: { antigravity: { always: [session], demand: [weekly], off: { [weekly]: true } } },
+  });
+  const strip = stripCommand(layout, [card]);
+  assert.deepEqual(strip.stars.antigravity, [rowKey(card.rows[1])]);
+  assert.deepEqual(strip.hidden_rows.antigravity, [rowKey(card.rows[3])]);
+  assert.deepEqual(layout.rows.antigravity.always, [rowKey(card.rows[1])]);
+  assert.deepEqual(layout.rows.antigravity.demand, [rowKey(card.rows[3])]);
+  assert.deepEqual(layout.stars['antigravity@work'], [rowKey(card.rows[3])]);
+  assert.deepEqual(layout.stars.other, [session]);
+
+  // The updated frontend can still be paired with an older report producer.
+  const legacyEntry = {
+    ...grouped.entries[0],
+    sections: grouped.entries[0].sections.map((section) => section.label === 'Third-party models'
+      ? { ...section, label: 'Claude & GPT OSS' } : section),
+  };
+  const legacyCard = projectCards({ ...grouped, entries: [legacyEntry] }, 0)[0];
+  assert.equal(legacyCard.rows[1].label, 'Claude & GPT OSS (Session)');
+  assert.deepEqual(legacyCard.rows.map(rowKey), card.rows.map(rowKey));
+  assert.ok(isStarred(layout.stars, legacyCard.id, rowKey(legacyCard.rows[1])));
+  assert.deepEqual(stripCommand(layout, [legacyCard]).hidden_rows, strip.hidden_rows);
 
   // ASSERT: the report's `model_pool` reaches the row it marks, and only that one (#453)
   const pooled = parseHostPayload({

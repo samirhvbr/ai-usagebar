@@ -1,7 +1,7 @@
 # Version — samirhvbr fork of ai-usagebar
 
-**Current version:** `0.8.6`
-**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `3aa36a7e` (after `v1.58.0`) — 85 commits of ours past it
+**Current version:** `0.8.7`
+**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `bcb2d7e9` (`v1.59.0`) — 86 commits of ours past it
 
 The **first semver in this file is ours**, and that is not cosmetic: everything
 that reads a version here takes the first one it finds. Pointing that at the
@@ -29,6 +29,17 @@ Where this fork's CI runs: [`docs/ci.md`](docs/ci.md).
 
 Newest first. Each `##` heading is literally the commit subject. The upstream's
 own changelog, where it has one, is left alone: it is their record, not ours.
+
+## 0.8.7 - sync upstream v1.59.0 and preserve macOS integrations
+
+Integrates upstream `bcb2d7e953e8f8abb584f7e883c4f6e7d3804ad5` (v1.59.0).
+Includes the Antigravity sign-in update for agy 1.5.30, separate trend
+samples for session and weekly quotas, and the tray's account tab and
+keyboard fixes.
+
+Retains ShvIA, the Swift menu with native key entry, the medium WidgetKit
+extension, and the fork's GNOME controls. Fork-only changelog entries
+remain under Unreleased.
 
 ## 0.8.6 - sync Venice balances and Antigravity CLI quota support
 

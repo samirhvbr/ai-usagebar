@@ -311,7 +311,10 @@ enabled = false            # opt in after signing in with Antigravity
 # By default `agy` is discovered on `PATH` and in `~/.local/bin`. Set
 # `agy_binary = "~/.local/bin/agy"` to pin the exact executable.
 # The session is read-only from either the OS keyring or the CLI file:
-# ~/.gemini/antigravity-cli/antigravity-oauth-token
+# ~/.gemini/antigravity-cli/antigravity-oauth-token-unified (agy 1.5.30+)
+# or ~/.gemini/antigravity-cli/antigravity-oauth-token (older versions).
+# If both are found and cannot be confirmed as the same account, no new
+# fallback reading is fetched. Sign out of agy and then sign back in.
 # oauth_client_id = "<public installed-app client id>"
 # oauth_client_secret = "<public installed-app client secret>"
 # The OAuth client is needed only to refresh an expired saved session.
@@ -632,6 +635,25 @@ the opt-in Linux tray) read the metric's own `headline` field out of
 under the meter and moves the percentage and the detail line to its hover text;
 `"percent"` keeps the popover's used/left toggle. Waybar and GNOME build their
 bar text from the per-vendor formats, so `headline` does not reach them.
+
+### Antigravity CLI quota
+
+If the desktop widget shows stale Antigravity usage, check which `agy`
+executable the widget can find. Desktop apps can have a different `PATH`
+from your shell. Set `agy_binary` under `[antigravity]` to select a specific
+installation, then check that executable's `--version` output.
+
+When the local server is unavailable, ai-usagebar selects one quota command
+based on the CLI version.
+
+- With a recognized version of 1.5.22 or later, it uses `agy usage --json`.
+- With an older or unrecognized version, it uses
+  `agy -p "/quota" --output-format json`. This was also the CLI command
+  in ai-usagebar 1.58.0, regardless of the installed `agy` version.
+
+The CLI fallback checks quota at most once every two minutes. If it fails,
+ai-usagebar waits ten minutes before trying it again. During that wait
+a usable previous reading appears as stale.
 
 ### Mistral
 

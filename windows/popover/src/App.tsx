@@ -25,6 +25,7 @@ import {
   emptyLayout,
   hintPending,
   emptyPayload,
+  escapeAction,
   loadLayout,
   memoryStorage,
   menuAction,
@@ -396,9 +397,11 @@ export default function App() {
       'button, input, select, textarea, [role="button"], [role="option"], [role="listbox"], [role="menu"], [role="menuitem"]',
     );
     if (event.key === "Escape") {
-      if (onControl && screen !== "dashboard" && target?.closest('[role="listbox"], [role="menu"]')) return;
-      if (screen !== "dashboard") goBack();
-      else sendCommand("close");
+      const inMenu = onControl && !!target?.closest('[role="listbox"], [role="menu"]');
+      const inDrag = !!shellRef.current?.querySelector("[data-tray-drag-active]");
+      const escape = escapeAction(event, { screen, inMenu, inDrag });
+      if (escape === "back") goBack();
+      if (escape === "close") sendCommand("close");
       return;
     }
     if (event.key === "Enter" && !onControl) {

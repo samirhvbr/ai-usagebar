@@ -2,6 +2,36 @@
 
 ### Added
 
+- **Fork: native macOS API key entry.** Preferences → Vendors offers a secure
+  key field with standard Command editing shortcuts, Save/Cancel and
+  provider-specific credential guidance. A targeted stdin-only CLI command
+  preserves unrelated settings, accounts and logins.
+
+- **Fork: native macOS medium widget prototype.** An optional signed bundle
+  hosts the existing Swift menu and a sandboxed WidgetKit extension for
+  Claude `me`/`b3`, Codex, Kimi, and ShvIA. It shares the menu's collection
+  worker and publishes only display readings, with freshness and no-data
+  states, while preserving the existing CLI configuration and logins.
+
+### Fixed
+
+- **Fork: widget test isolation.** The model and publisher tests run in a
+  temporary Foundation home with a minimal environment.
+
+- **Fork macOS widget bootstrap.** Manual extension builds now enter through
+  `_NSExtensionMain`, matching Xcode's app-extension product. The extension
+  retains its Swift `@main` registration instead of crashing before gallery
+  descriptor discovery. The build verifies the Mach-O entry point.
+- **Fork CI: validate imported releases without requiring future upstream
+  updates.** Changelog and version checks can explicitly select release tags
+  reachable from the checked commit. Unmerged upstream tags no longer force
+  unrelated package-version bumps in this fork; imported released sections
+  and version rollback remain protected.
+
+## [1.59.0] — 2026-12-14
+
+### Added
+
 - **Venice API balances:** Enable `[venice]` with a regular inference API key
   to see USD, DIEM, bundled credits, and whether the key has API access (#756).
 
@@ -30,37 +60,59 @@
   `DEEPSEEK_CURRENCY`; without either, automatic USD-first selection is unchanged
   (#741).
 
-- **Fork: native macOS API key entry.** Preferences → Vendors offers a secure
-  key field with standard Command editing shortcuts, Save/Cancel and
-  provider-specific credential guidance. A targeted stdin-only CLI command
-  preserves unrelated settings, accounts and logins.
-
-- **Fork: native macOS medium widget prototype.** An optional signed bundle
-  hosts the existing Swift menu and a sandboxed WidgetKit extension for
-  Claude `me`/`b3`, Codex, Kimi, and ShvIA. It shares the menu's collection
-  worker and publishes only display readings, with freshness and no-data
-  states, while preserving the existing CLI configuration and logins.
-
 ### Changed
 
+- Refresh the locked Tokio, rustls, bytes, and tray React dependencies without
+  raising the minimum Rust version.
 - Antigravity prefers `agy usage --json` on CLI 1.5.22 or newer. Older CLI
   versions, desktop/IDE readers, and existing settings still work (#736).
 - Antigravity's shared quota for non-Gemini models is now labeled
   **Third-party models**. Existing Omarchy pool and window settings are preserved.
 - Document the community-maintained AUR package for the KDE Plasma widget
   (#643).
+- The macOS, GNOME and KDE guides now explain how to check which
+  Antigravity CLI quota command runs and when it retries.
 - Update `ctrlc`, `getrandom`, `windows-sys`, `global-hotkey`, and `sha2`,
   and refresh the pinned release-build actions (#743–#749).
 - Replace the yanked Serde 1.0.229 packages with 1.0.230.
 - **Account tabs match the card below them.** In the tray popover, the account
-  tabs of a provider with several accounts follow the card's corner radius and
-  span its width, each tab is as tall as the popover's other controls, and the
-  strip sits a little further from the card. The selected tab's shadow no
-  longer falls downward, which made the gap under it look thinner than the one
-  over it. Omarchy keeps its spacing, and Windows and Omarchy still draw no
-  shadow.
+  tabs of a provider with several accounts span the card's width, each tab is
+  as tall as the popover's other controls, and the strip sits a little further
+  from the card.
+- **Account tabs follow each system's tab control.** They share the Settings
+  tabs' component and the Native tab styles, so in Native they take each
+  host's look: the segmented control on macOS, the pivot on Windows, and
+  Omarchy's flat row. In Classic they are a segmented control with the radius
+  of the other controls. In Classic dark and in Native on Linux, the selected
+  tab takes the fill of the buttons under each card instead of a raised,
+  shadowed pane; Classic light keeps the white selected tab. Every tab row now
+  has a track colour: on Linux the track and the selected tab are light ink
+  washes in light mode, Omarchy gives its provider and Settings rows the
+  track its account tabs had, and Windows keeps its pivot underline as the
+  only mark of the selected tab over the new track. A
+  provider's name and header buttons line up with the edges of its tabs and
+  card instead of sitting inset from them, and the Native dashboard's refresh
+  and settings buttons take the same size and spacing as the buttons in each
+  provider's header.
 
 ### Fixed
+
+- On macOS, Esc in the tray popover no longer plays the system alert sound
+  when it goes back or closes the popover. During a drag, Esc cancels the drag
+  without navigating away or closing the popover.
+- On macOS, switching apps from the keyboard (Cmd+Tab, Cmd+Space) closes the
+  tray popover again. An app that brings itself forward with no click or
+  Command, such as a Teams call or a system alert, still leaves it open (#759).
+
+- Antigravity reads the sign-in `agy` 1.5.30 saves under its new names (the
+  `antigravity-unified` keyring item, or
+  `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`), so the `agy`
+  quota fallback works again after signing in with 1.5.30. The old names are
+  still read. If both sign-ins are found but cannot be confirmed as the same
+  account, Antigravity won't fetch new quota under an uncertain identity (#763).
+
+- The tray popover and KDE plasmoid remember which Antigravity quotas
+  you hid or starred before the rename to **Third-party models**.
 
 - MiniMax, OrcaRouter, Grok, Command Code, OpenCode Go, GitHub Copilot and
   Cline honor rate limits when the cached reading belongs to a previous key or
@@ -73,18 +125,9 @@
   for five minutes; Kimi still shows a usable cached reading while it waits
   (#752).
 
-- **Fork: widget test isolation.** The model and publisher tests run in a
-  temporary Foundation home with a minimal environment.
-
-- **Fork macOS widget bootstrap.** Manual extension builds now enter through
-  `_NSExtensionMain`, matching Xcode's app-extension product. The extension
-  retains its Swift `@main` registration instead of crashing before gallery
-  descriptor discovery. The build verifies the Mach-O entry point.
-- **Fork CI: validate imported releases without requiring future upstream
-  updates.** Changelog and version checks can explicitly select release tags
-  reachable from the checked commit. Unmerged upstream tags no longer force
-  unrelated package-version bumps in this fork; imported released sections
-  and version rollback remain protected.
+- `usage --json --trend` records separate trends for metrics with the same
+  name under different headings. Antigravity's session and weekly Gemini
+  readings could previously erase or overwrite each other's samples.
 
 ## [1.58.0] — 2026-12-07
 
@@ -6187,7 +6230,8 @@ vendors. Highlights:
 - Live API smoke test suite (`make smoke`) that exercises the real
   undocumented endpoints to detect schema drift before users do.
 
-[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.58.0...HEAD
+[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.59.0...HEAD
+[1.59.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.58.0...v1.59.0
 [1.58.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.2...v1.58.0
 [1.57.2]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.1...v1.57.2
 [1.57.1]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.0...v1.57.1

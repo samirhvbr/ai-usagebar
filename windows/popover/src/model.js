@@ -1153,7 +1153,7 @@ function resetCreditsRow(credits) {
 // both follow tests/fixtures/strip_metric_keys.json.
 export function metricRowKey(entryId, label, group) {
   const name = metricLabel(entryId, label);
-  return "metric:" + (group ? name + " (" + group + ")" : name);
+  return canonicalAntigravityRowKey(entryId, "metric:" + (group ? name + " (" + group + ")" : name));
 }
 
 function metricLabel(entryId, label) {
@@ -1256,9 +1256,21 @@ function isLegacyAnthropicSpendKey(key) {
   return /^(metric|text):(?:Month to date \(through [^)]+\)|Completed daily buckets this month)$/.test(key);
 }
 
+// Layout settings and CLI reports may come from different versions. Normalize
+// only the identity of the renamed pool; labels shown on the card stay intact.
+function canonicalAntigravityRowKey(providerId, key) {
+  if (vendorSlug(providerId) === "antigravity") {
+    if (key === "metric:Claude & GPT OSS (Session)") return "metric:Third-party models (Session)";
+    if (key === "metric:Claude & GPT OSS (Weekly)") return "metric:Third-party models (Weekly)";
+  }
+  return key;
+}
+
 function canonicalStoredRowKey(providerId, key) {
-  if (vendorSlug(providerId) !== "anthropic_api" || !isLegacyAnthropicSpendKey(key)) return key;
-  return key.slice(0, key.indexOf(":")) + ":Spend (mo)";
+  if (vendorSlug(providerId) === "anthropic_api" && isLegacyAnthropicSpendKey(key)) {
+    return key.slice(0, key.indexOf(":")) + ":Spend (mo)";
+  }
+  return canonicalAntigravityRowKey(providerId, key);
 }
 
 function normalizeStoredRowKeys(providerId, raw) {
@@ -2556,6 +2568,24 @@ export const SHORTCUT_BLOCKERS = [
 
 export function shortcutBlocked(root) {
   return !!root.querySelector(SHORTCUT_BLOCKERS);
+}
+
+// What Escape does in the popover: go back a screen, or close it from the
+// dashboard. Outside the dashboard a listbox or menu keeps its own Escape.
+// During a drag, leave navigation alone and let the sensor cancel the drag.
+// A key it acts on is consumed: on macOS WKWebView hands an Escape the page
+// didn't cancel back to AppKit, which nothing in the host handles, so it beeps.
+export function escapeAction(event, { screen, inMenu, inDrag = false }) {
+  if (event?.key !== "Escape") return null;
+  if (inDrag) {
+    // Prevent the host's default action, without stopping the drag sensor's
+    // keydown listener on the same document.
+    event.preventDefault();
+    return null;
+  }
+  if (inMenu && screen !== "dashboard") return null;
+  event.preventDefault();
+  return screen === "dashboard" ? "close" : "back";
 }
 
 // Collapses "system" into the scheme the OS currently prefers.
