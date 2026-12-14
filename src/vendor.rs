@@ -53,6 +53,7 @@ pub(crate) const VENDOR_SECRET_ENV_VARS: &[&str] = &[
     "CLINE_API_KEY",
     "DEEPRELAY_API_KEY",
     "MARTLLM_API_KEY",
+    "VENICE_API_KEY",
     "EXPLABS_API_KEY",
     "FIREWORKS_API_KEY",
 ];
@@ -221,6 +222,7 @@ pub enum VendorId {
     Droid,
     DeepRelay,
     Mistral,
+    Venice,
 }
 
 /// How a provider authenticates. Drives what a frontend offers a provider that
@@ -281,6 +283,7 @@ impl VendorId {
             VendorId::Lyceum => "lyceum",
             VendorId::ExperientialLabs => "explabs",
             VendorId::MartLlm => "martllm",
+            VendorId::Venice => "venice",
             VendorId::Fireworks => "fireworks",
             VendorId::Devin => "devin",
             VendorId::MuseCode => "muse-code",
@@ -327,6 +330,7 @@ impl VendorId {
             VendorId::Lyceum => "Lyceum",
             VendorId::ExperientialLabs => "Experiential Labs",
             VendorId::MartLlm => "MartLLM",
+            VendorId::Venice => "Venice",
             VendorId::Fireworks => "Fireworks",
             VendorId::Devin => "Devin",
             VendorId::MuseCode => "Muse Code",
@@ -374,6 +378,7 @@ impl VendorId {
             VendorId::Lyceum => VendorId::Lyceum.short_name(),
             VendorId::ExperientialLabs => VendorId::ExperientialLabs.short_name(),
             VendorId::MartLlm => VendorId::MartLlm.short_name(),
+            VendorId::Venice => VendorId::Venice.short_name(),
             VendorId::Fireworks => VendorId::Fireworks.short_name(),
             VendorId::Devin => VendorId::Devin.short_name(),
             VendorId::MuseCode => VendorId::MuseCode.short_name(),
@@ -423,6 +428,7 @@ impl VendorId {
             VendorId::Lyceum => "lyc",
             VendorId::ExperientialLabs => "xpl",
             VendorId::MartLlm => "ull",
+            VendorId::Venice => "ven",
             VendorId::Fireworks => "fwk",
             VendorId::Devin => "dvn",
             VendorId::MuseCode => "msc",
@@ -473,6 +479,7 @@ impl VendorId {
             VendorId::Lyceum => "lyceum",
             VendorId::ExperientialLabs => "explabs",
             VendorId::MartLlm => "martllm",
+            VendorId::Venice => "venice",
             VendorId::Fireworks => "fireworks",
             VendorId::Devin => "devin",
             VendorId::MuseCode => "muse-code",
@@ -516,7 +523,8 @@ impl VendorId {
             | VendorId::MartLlm
             | VendorId::Fireworks
             | VendorId::DeepRelay
-            | VendorId::Mistral => AuthKind::ApiKey,
+            | VendorId::Mistral
+            | VendorId::Venice => AuthKind::ApiKey,
             // No credential of their own: another local product's session is
             // the login. Antigravity has no credential file at all (the binary
             // probes whichever local server answers), Cursor and Kiro read the
@@ -563,6 +571,7 @@ impl VendorId {
             VendorId::Lyceum => "LYCEUM_API_KEY",
             VendorId::ExperientialLabs => "EXPLABS_API_KEY",
             VendorId::MartLlm => "MARTLLM_API_KEY",
+            VendorId::Venice => "VENICE_API_KEY",
             VendorId::Fireworks => "FIREWORKS_API_KEY",
             VendorId::DeepRelay => "DEEPRELAY_API_KEY",
             VendorId::Mistral => "MISTRAL_API_KEY",
@@ -646,7 +655,8 @@ impl VendorId {
             | VendorId::MartLlm
             | VendorId::Fireworks
             | VendorId::DeepRelay
-            | VendorId::Mistral => "Add an API key in Settings, then Refresh.",
+            | VendorId::Mistral
+            | VendorId::Venice => "Add an API key in Settings, then Refresh.",
         }
     }
 
@@ -691,7 +701,8 @@ impl VendorId {
             | VendorId::MartLlm
             | VendorId::Fireworks
             | VendorId::DeepRelay
-            | VendorId::Mistral => "",
+            | VendorId::Mistral
+            | VendorId::Venice => "",
         }
     }
 
@@ -706,6 +717,7 @@ impl VendorId {
                 | VendorId::Droid
                 | VendorId::Mistral
                 | VendorId::Fireworks
+                | VendorId::Venice
         )
     }
 
@@ -748,6 +760,7 @@ impl VendorId {
             VendorId::Droid,
             VendorId::DeepRelay,
             VendorId::Mistral,
+            VendorId::Venice,
         ]
     }
 

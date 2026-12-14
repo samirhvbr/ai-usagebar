@@ -119,7 +119,9 @@ pub fn has_local_credentials(vendor: VendorId, config: &Config) -> bool {
         VendorId::Ollama => key_present(config, vendor),
         VendorId::OrcaRouter => key_present(config, vendor),
         VendorId::Lyceum => key_present(config, vendor),
-        VendorId::ExperientialLabs | VendorId::MartLlm => key_present(config, vendor),
+        VendorId::ExperientialLabs | VendorId::MartLlm | VendorId::Venice => {
+            key_present(config, vendor)
+        }
         VendorId::Fireworks => config
             .fireworks
             .account_id
@@ -605,6 +607,7 @@ mod tests {
             VendorId::Cursor,
             VendorId::Devin,
             VendorId::Fireworks,
+            VendorId::Venice,
             VendorId::Kiro,
         ];
         for force in [false, true] {
@@ -617,8 +620,10 @@ mod tests {
             assert_eq!(plan.probed, 2, "force={force}");
             assert!(!probed_vendors.borrow().contains(&VendorId::Devin));
             assert!(!probed_vendors.borrow().contains(&VendorId::Fireworks));
+            assert!(!probed_vendors.borrow().contains(&VendorId::Venice));
             assert!(plan.known.contains(&VendorId::Devin));
             assert!(plan.known.contains(&VendorId::Fireworks));
+            assert!(plan.known.contains(&VendorId::Venice));
         }
         assert!(VendorId::all().iter().all(|vendor| vendor.auto_detectable()
             != matches!(
@@ -628,6 +633,7 @@ mod tests {
                     | VendorId::Droid
                     | VendorId::Mistral
                     | VendorId::Fireworks
+                    | VendorId::Venice
             )));
     }
 

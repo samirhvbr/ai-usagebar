@@ -87,6 +87,7 @@ pub struct Config {
     pub deeprelay: DeepRelayConfig,
     pub explabs: ExperientialLabsConfig,
     pub martllm: MartLlmConfig,
+    pub venice: VeniceConfig,
     pub fireworks: FireworksConfig,
     pub mistral: MistralConfig,
     /// Generic macOS Keychain source for vendor API keys: vendor slug (or
@@ -2257,6 +2258,25 @@ impl Default for MartLlmConfig {
     }
 }
 
+/// Venice's balances exposed by the inference-key rate-limits endpoint.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct VeniceConfig {
+    pub enabled: bool,
+    pub api_key_env: String,
+    pub api_key: Option<String>,
+}
+
+impl Default for VeniceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            api_key_env: VendorId::Venice.api_key_env().into(),
+            api_key: None,
+        }
+    }
+}
+
 /// Fireworks' account billing-summary endpoint.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
@@ -2501,7 +2521,7 @@ pub struct AntigravityConfig {
     /// Fall back to Google's Cloud Code API using the saved OAuth session
     /// (default false). Disabled by default so ai-usagebar only uses
     /// local/official sources (status line, loopback `language_server` RPC,
-    /// and `agy -p "/quota"`), never sending direct requests to
+    /// and the `agy` quota command), never sending direct requests to
     /// `cloudcode-pa.googleapis.com` or refreshing Google OAuth tokens unless
     /// explicitly opted in.
     pub oauth_fallback: bool,
@@ -3386,6 +3406,7 @@ impl Config {
             self.deeprelay.api_key.as_deref(),
             self.explabs.api_key.as_deref(),
             self.martllm.api_key.as_deref(),
+            self.venice.api_key.as_deref(),
             self.fireworks.api_key.as_deref(),
             self.mistral.api_key.as_deref(),
         ]
@@ -3498,6 +3519,7 @@ impl Config {
             VendorId::DeepRelay => self.deeprelay.enabled,
             VendorId::ExperientialLabs => self.explabs.enabled,
             VendorId::MartLlm => self.martllm.enabled,
+            VendorId::Venice => self.venice.enabled,
             VendorId::Fireworks => self.fireworks.enabled,
             VendorId::Mistral => self.mistral.enabled,
         }
@@ -3531,6 +3553,7 @@ impl Config {
             VendorId::DeepRelay => &self.deeprelay.api_key_env,
             VendorId::ExperientialLabs => &self.explabs.api_key_env,
             VendorId::MartLlm => &self.martllm.api_key_env,
+            VendorId::Venice => &self.venice.api_key_env,
             VendorId::Fireworks => &self.fireworks.api_key_env,
             VendorId::Mistral => &self.mistral.api_key_env,
             VendorId::Cline => &self.cline.api_key_env,
@@ -3578,6 +3601,7 @@ impl Config {
             VendorId::DeepRelay => self.deeprelay.api_key.as_deref(),
             VendorId::ExperientialLabs => self.explabs.api_key.as_deref(),
             VendorId::MartLlm => self.martllm.api_key.as_deref(),
+            VendorId::Venice => self.venice.api_key.as_deref(),
             VendorId::Fireworks => self.fireworks.api_key.as_deref(),
             VendorId::Mistral => self.mistral.api_key.as_deref(),
             VendorId::Cline => self.cline.api_key.as_deref(),
@@ -3621,7 +3645,7 @@ impl Config {
     /// [`Config::resolve_account_api_key_for`] — the shared chain the
     /// `[keychain]` table serves both the account-array vendors and the
     /// single-key vendors the widget and TUI route the same way.
-    pub const KEYCHAIN_VENDORS: [VendorId; 18] = [
+    pub const KEYCHAIN_VENDORS: [VendorId; 19] = [
         VendorId::AnthropicApi,
         VendorId::Zai,
         VendorId::Openrouter,
@@ -3638,6 +3662,7 @@ impl Config {
         VendorId::DeepRelay,
         VendorId::ExperientialLabs,
         VendorId::MartLlm,
+        VendorId::Venice,
         VendorId::Fireworks,
         VendorId::Mistral,
     ];
@@ -5272,6 +5297,25 @@ enabled = false
         );
         let invalid = write_toml("[fireworks]\naccount_id = 'not/a-segment'\n");
         assert!(Config::load_from(invalid.path()).is_err());
+    }
+
+    #[test]
+    fn venice_is_opt_in_and_resolves_its_inline_key() {
+        let vendor = VendorId::Venice;
+        assert!(!Config::default().is_enabled(vendor));
+        assert!(!vendor.auto_detectable());
+        assert_eq!(Config::default().api_key_env_for(vendor), "VENICE_API_KEY");
+        let config: Config = toml::from_str(
+            "[venice]\nenabled = true\napi_key_env = \"\"\napi_key = \"example-key\"",
+        )
+        .unwrap();
+        assert!(config.is_enabled(vendor));
+        assert_eq!(
+            config.resolve_account_api_key_for(vendor, None).unwrap(),
+            "example-key"
+        );
+        #[cfg(unix)]
+        assert!(config.has_inline_secrets());
     }
 
     #[test]

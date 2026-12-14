@@ -100,7 +100,7 @@ Antigravity provides elapsed values plus `{session_model}`, `{weekly_model}`,
 running product reports — a product that exposes only weekly buckets leaves the
 5-hour placeholders empty rather than reporting a figure it never received.
 Model and plan names are Pango-escaped at the placeholder boundary, so a name
-like `Claude & GPT OSS` can never break the bar's markup (non-Pango consumers
+containing `&` can never break the bar's markup (non-Pango consumers
 see the escaped form, e.g. `&amp;`).
 Provider-specific families such as `{oai_*}`, `{zai_*}`, `{or_*}`, and
 `{orc_*}` exist only for their own provider. Any other provider prints them
@@ -635,6 +635,12 @@ is `—`. See [ollama-setup.md](ollama-setup.md).
 `{ull_balance}` is available prepaid USD, `{ull_total}` is the full wallet
 balance, and `{ull_held}` is the amount set aside for in-flight requests.
 No quota percentage or reset is reported. The vendor short name is `ull`.
+
+## Venice
+
+`{ve_usd}`, `{ve_diem}`, and `{ve_credits}` show the three separate
+balances. `{ve_access}` is `available` or `blocked`. The bar defaults to
+`{ve_usd}`; the short name is `ven`. No percentage or reset is reported.
 
 ## Experiential Labs
 

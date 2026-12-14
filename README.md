@@ -192,7 +192,7 @@ the first command.
 
 ### Arch (AUR)
 
-Two packages. Pick one:
+Choose one CLI package:
 
 ```bash
 yay -S ai-usagebar-bin    # prebuilt binary from GitHub Releases (fast, ~5s install)
@@ -200,6 +200,9 @@ yay -S ai-usagebar        # compiles from source (~30-60s, hermetic)
 ```
 
 The `-bin` variant downloads the same x86_64 ELF that CI built and tested. The source variant compiles locally with your toolchain. Both install identical binaries to `/usr/bin/`. If you already have one installed, switch with `yay -S` the other package; pacman handles the swap through `conflicts`/`provides`.
+
+For Plasma 6, see the [community AUR package for the KDE widget](kde-plasmoid/README.md#install-arch).
+For GNOME Shell, follow the [extension installation guide](gnome-extension/README.md#install-dev).
 
 ### Other Linux / macOS (crates.io)
 
@@ -317,7 +320,7 @@ Keychain entry is checked only after the env var and any inline key miss.
 | SuperGrok | Existing `grok login` (its `auth.json` key, or its ACP extension) | Opt in, install the official Grok CLI, and run `grok login`. This reports the consumer subscription pool — included usage, reset, per-product slices, and additional usage when billed. The Management API balance is a separate row. [Setup and limits](docs/grok.md). |
 | Grok Bot | Existing Grok Bot desktop sign-in (Linux and macOS) | Opt in, install the Grok Bot desktop app, and sign in to it once. This reports the app's weekly included-usage pool — not the Management API balance, and not the Grok Build subscription. Refreshed tokens stay in ai-usagebar's cache; the app's own file is never written. |
 | MiniMax | Token Plan subscription key | Opt in with `MINIMAX_API_KEY` or config. Choose the matching global or China region; pay-as-you-go keys do not work. |
-| Google Antigravity | Local Antigravity server, `agy` itself, `agy` status line, | Opt in. The desktop products provide quota through their local server. With the `agy` CLI installed, quota is read from `agy -p "/quota"` — the figures its own Models & Quota page shows — at most every two minutes. The `agy` CLI can also provide its live session quotas through the macOS and Linux status-line integration (see [Multiple Antigravity CLI accounts](#multiple-antigravity-cli-accounts-macos-and-linux)). Direct Google Cloud Code OAuth fallback (`cloudcode-pa.googleapis.com`, labelled `Google API` in the TUI) is disabled by default. See the [configuration reference](docs/configuration.md) for details. |
+| Google Antigravity | Local Antigravity server, `agy` itself, `agy` status line | Opt in. The desktop products provide quota through their local server. With the `agy` CLI installed, quota is read from `agy usage --json` (1.5.22 or newer) or `agy -p "/quota"` (older versions), at most every two minutes. The `agy` CLI can also provide its live session quotas through the macOS and Linux status-line integration (see [Multiple Antigravity CLI accounts](#multiple-antigravity-cli-accounts-macos-and-linux)). Direct Google Cloud Code OAuth fallback (`cloudcode-pa.googleapis.com`, labelled `Google API` in the TUI) is disabled by default. See the [configuration reference](docs/configuration.md) for details. |
 | Cursor | Existing Cursor IDE or `cursor-agent` login | Opt in and sign in once. `cursor-agent` is the headless fallback. |
 | Kiro CLI | Existing kiro-cli login | Opt in and run `kiro-cli login` once. ai-usagebar refreshes the session when needed. |
 | Nous Research | OAuth device flow | Enable `[nous]`, click **Log in with Nous Research** in the Omarchy settings panel, or run `ai-usagebar auth nous login`. Credentials are kept in ai-usagebar's separate platform config directory (`~/.config/ai-usagebar/credentials.json` on Linux). |
@@ -330,6 +333,7 @@ Keychain entry is checked only after the env var and any inline key miss.
 | DeepRelay | API key (`DEEPRELAY_API_KEY` env or `[deeprelay] api_key` in config) | Set either. Opt-in. The key needs the `billing:read` scope, which the dashboard's default key carries. Reports the monthly input/output allowance, the rolling 7-day caps (which slide, so they have no reset date), the per-period dollar usage ceiling, and the pay-as-you-go wallet when it matters. |
 | Mistral | API key (`MISTRAL_API_KEY` env or `[mistral] api_key` in config) | Opt in (`[mistral]`) and supply a key; ai-usagebar never discovers credentials on its own. The key needs the `see_org_inference_usage` permission. Reports the monthly API and Vibe Code budgets, plan, reset, and pay-as-you-go flags; the API budget is omitted when the plan does not expose one. |
 | MartLLM | API key (`MARTLLM_API_KEY` env or `[martllm] api_key` in config) | Opt in (`[martllm]`) to see the prepaid USD balance available for new requests. Funds held for in-flight requests are shown separately when present. No quota meter. |
+| Venice | Inference API key (`VENICE_API_KEY` env or `[venice] api_key` in config) | Enable `[venice]` for USD, DIEM, bundled credits, and the key's access status. No admin key or quota meter. |
 | Experiential Labs | API key (`EXPLABS_API_KEY` env or `[explabs] api_key` in config) | Opt in. Reports the wallet and the current daily Free core token pool or paid credit allowance when the API reports one. |
 | Fireworks | API key (`FIREWORKS_API_KEY` env or `[fireworks] api_key`) and `[fireworks] account_id` | Opt in for rated USD cost month-to-date (UTC), including credit-covered usage. No wallet balance or quota meter. |
 | Muse Code | Existing file-based Muse CLI OAuth login | Enable `[muse-code]` after `muse login`. Reports subscription session/weekly quota and resets. Credentials are read only; Meta can omit quotas while the session window is idle. [Setup and limitations](docs/muse-code.md). |
@@ -1033,7 +1037,7 @@ The widget reads the providers and accounts already enabled in
   the highest percent and when it decides whether the icon is alarming, which
   follows the used share in either reading. The last metric on stays on.
   Cursor and Antigravity expose their independent model pools as buttons:
-  Cursor Models/Other Models and Gemini/Claude & GPT OSS. With both pools on,
+  Cursor Models/Other Models and Gemini/Third-party models. With both pools on,
   the bar shows both figures, one per pool.
 - Right-click launches the TUI.
 - Middle-click or the mouse wheel switches providers.

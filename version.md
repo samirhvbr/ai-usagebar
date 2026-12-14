@@ -1,7 +1,7 @@
 # Version — samirhvbr fork of ai-usagebar
 
-**Current version:** `0.8.5`
-**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `e82938a9` (after `v1.58.0`) — 84 commits of ours past it
+**Current version:** `0.8.6`
+**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `3aa36a7e` (after `v1.58.0`) — 85 commits of ours past it
 
 The **first semver in this file is ours**, and that is not cosmetic: everything
 that reads a version here takes the first one it finds. Pointing that at the
@@ -29,6 +29,16 @@ Where this fork's CI runs: [`docs/ci.md`](docs/ci.md).
 
 Newest first. Each `##` heading is literally the commit subject. The upstream's
 own changelog, where it has one, is left alone: it is their record, not ours.
+
+## 0.8.6 - sync Venice balances and Antigravity CLI quota support
+
+Integrates upstream `3aa36a7ea18c404fdf5f76ec920d8cb22aa98d4a` after
+v1.58.0. Adds opt-in Venice balance reporting and support for the official
+Antigravity usage command on agy 1.5.22 and later. Includes updated account
+tabs in the tray and the KDE community package installation guide.
+
+Retains the fork's ShvIA provider, macOS menu and widget, native API key
+entry, and GNOME controls.
 
 ## 0.8.5 - sync upstream pacing and DeepSeek currency settings
 

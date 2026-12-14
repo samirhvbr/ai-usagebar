@@ -2,6 +2,9 @@
 
 ### Added
 
+- **Venice API balances:** Enable `[venice]` with a regular inference API key
+  to see USD, DIEM, bundled credits, and whether the key has API access (#756).
+
 - **Codex tooltip pacing:** `Codex 5h` and `Codex weekly` in the Waybar
   and CLI tooltip now display ratio pace arrows (`--pace-tolerance`) by default
   and switch to point-delta arrows with elapsed-position markers inside the bars
@@ -40,9 +43,22 @@
 
 ### Changed
 
+- Antigravity prefers `agy usage --json` on CLI 1.5.22 or newer. Older CLI
+  versions, desktop/IDE readers, and existing settings still work (#736).
+- Antigravity's shared quota for non-Gemini models is now labeled
+  **Third-party models**. Existing Omarchy pool and window settings are preserved.
+- Document the community-maintained AUR package for the KDE Plasma widget
+  (#643).
 - Update `ctrlc`, `getrandom`, `windows-sys`, `global-hotkey`, and `sha2`,
   and refresh the pinned release-build actions (#743–#749).
 - Replace the yanked Serde 1.0.229 packages with 1.0.230.
+- **Account tabs match the card below them.** In the tray popover, the account
+  tabs of a provider with several accounts follow the card's corner radius and
+  span its width, each tab is as tall as the popover's other controls, and the
+  strip sits a little further from the card. The selected tab's shadow no
+  longer falls downward, which made the gap under it look thinner than the one
+  over it. Omarchy keeps its spacing, and Windows and Omarchy still draw no
+  shadow.
 
 ### Fixed
 
