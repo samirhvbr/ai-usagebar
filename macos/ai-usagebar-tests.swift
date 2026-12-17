@@ -247,6 +247,22 @@ func snapshot(_ format: String, vendor: String, fields: [String]) -> Snapshot? {
     return parse(joined + ";;__aiub_end__", vendor: vendor)
 }
 
+func testUnavailableReadingHidesPreviousUsage() {
+    for status in ["Loading…", "⚠"] {
+        let app = AppDelegate()
+        for key in ["session", "weekly", "sonnet", "extra"] {
+            app.rows[key] = NSMenuItem()
+        }
+        app.lastSnapshot = parse("Pro;;62;;1h;;81;;2d;;;;;;;;;;", vendor: "anthropic")
+        app.consume(#"{"text":"\#(status)","tooltip":"No reading"}"#)
+        assertNil(app.lastSnapshot, "\(status) clears the previous snapshot")
+        assertEqual(app.rows.values.allSatisfy { $0.isHidden }, true,
+                    "\(status) hides the previous usage rows")
+        assertEqual(app.headerItem.attributedTitle?.string, "No reading",
+                    "\(status) keeps the CLI explanation")
+    }
+}
+
 func testParserBalances() {
     print("parser balances per vendor")
     // Build a field array long enough to cover the highest index a case needs.
@@ -827,7 +843,16 @@ func testKimiMonthlyMirror() {
     assertEqual(tokens[69], "{ull_balance}", "MartLLM balance is appended to FORMAT")
     assertEqual(tokens[70], "{explabs_balance}", "Experiential Labs balance is appended to FORMAT")
     assertEqual(tokens[71], "{fw_monthly_cost}", "Fireworks cost retains its FORMAT index")
-    assertEqual(tokens[72], "{ve_usd}", "Venice balance is appended to FORMAT")
+    assertEqual(tokens[72], "{ve_usd}", "Venice balance retains its FORMAT index")
+    assertEqual(Array(tokens[73...74]), ["{okd_monthly_pct}", "{okd_monthly_reset}"],
+                "OpenKodo fields are appended to FORMAT")
+    let openkodo = snapshot(FORMAT, vendor: "openkodo", fields: fields(through: 74, set: [
+        0: "OpenKodo Pro", 1: "94", 2: "2h 30m", 3: "48", 4: "6d 1h", 16: "okd", 73: "19", 74: "29d 1h"
+    ]))
+    assertEqual(openkodo?.session?.pct, 94, "OpenKodo 5-hour window")
+    assertEqual(openkodo?.weekly?.pct, 48, "OpenKodo weekly window")
+    assertEqual(openkodo?.sonnet?.pct, 19, "OpenKodo monthly window")
+    assertEqual(openkodo?.sonnetLabel, "Monthly", "OpenKodo monthly label")
     let venice = snapshot(FORMAT, vendor: "venice", fields: fields(through: 72, set: [
         0: "Venice", 16: "ven", 72: "$50.23"
     ]))
@@ -1577,11 +1602,17 @@ func testCodexAccounts() {
                 ["openai"], "show_default_account = false is ignored without named Codex accounts")
     for header in ["[openai]", "[openai] # Work accounts"] {
         for newline in ["\n", "\r\n"] {
-            let text = [header, "show_default_account = false"].joined(separator: newline)
+            let text = [
+                header, "show_default_account = false",
+                "[[openai.accounts]] # Office", "label = \"work\"",
+                "[[openrouter.accounts]] # Another provider", "label = 'router'",
+                "[[openai.accounts]]# Home", "label = 'personal'",
+            ].joined(separator: newline)
+            let named = accountLabels(inTOML: text, vendor: "openai")
             let parsed: (String) -> String? = {
                 tomlValueInText(text, section: $0, key: "show_default_account")
             }
-            assertEqual(vendorEntries(active: "overview", catalog: ready, codexLabels: { labels },
+            assertEqual(vendorEntries(active: "overview", catalog: ready, codexLabels: { named },
                                       showDefaultSetting: parsed).map { $0.id },
                         ["openai@work", "openai@personal"],
                         "real TOML parsing keeps the default Codex account hidden across line endings and header comments")
@@ -1785,6 +1816,7 @@ struct TestRunner {
         testRingArc()
         testTomlParsing()
         testParserBalances()
+        testUnavailableReadingHidesPreviousUsage()
         testKimiMonthlyMirror()
         testOverviewHeadline()
         testVendorCycle()

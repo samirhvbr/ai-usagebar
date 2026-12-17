@@ -135,8 +135,9 @@ The selector dynamically discovers **all providers** that ship in the binary via
   pool from the Grok Bot desktop app), Devin (daily and weekly quotas
   from the Devin CLI), Cline (5h, 7d, and 30d rolling quotas
   from the Cline CLI), Model Studio (session, weekly, and monthly Token Plan
-  pools), Synthetic (weekly regenerating credit budget), and Mistral (monthly
-  API and Vibe Code budgets).
+  pools), Synthetic (weekly regenerating credit budget), Mistral (monthly
+  API and Vibe Code budgets), and OpenKodo (5h, weekly, and monthly plan
+  windows).
 - **Included-usage pools:** Cursor (Cursor Models and Other Models, both reset
   on the billing cycle).
 - **Balance-only:** OpenRouter, DeepSeek, DeepInfra, Kilo, Novita,
@@ -377,7 +378,8 @@ mid-edit is ignored (the running config is kept until the file parses again).
 The TUI does the same, polling the file every couple of seconds.
 
 The legacy menu bar's preference readers accept LF and CRLF line endings and
-comments after section headers, such as `[openai] # Work accounts`.
+comments after section and account headers, such as `[openai] # Work accounts`
+and `[[openai.accounts]] # Office`.
 These do not change whether `show_default_account = false` hides the unnamed
 account when named accounts are configured.
 
@@ -387,6 +389,9 @@ Runs `ai-usagebar --vendor <v> --format '{plan};;{session_pct};;…'`, parses th
 Waybar JSON (`{text, …}`), and draws the bars as colored `NSAttributedString`s
 in the status item and the dropdown. The subprocess runs **off the main thread**
 (`DispatchQueue.global` → back to `.main` for UI), so the UI never blocks.
+In single-provider mode, a loading or warning response without a reading
+hides previous usage rows. The dropdown shows the CLI message until the
+next usable reading arrives.
 
 ### Enable a connected provider
 

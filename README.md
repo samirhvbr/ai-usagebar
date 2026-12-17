@@ -169,9 +169,10 @@ omarchy plugin disable omarchy.agents
 Once enabled, **left-click the AI Usage widget** to open the native Quattro
 usage panel. From that panel, click the **gear** or press `s` to open the native
 QML settings page. **Right-click intentionally opens `ai-usagebar-tui` in a
-terminal**; it is not the settings shortcut. Middle-click or use the mouse
-wheel to switch providers. In QML settings, turn off **Show usage value in the
-top bar** for an icon-only widget; the panel and tooltip keep the full details.
+terminal**; it is not the settings shortcut. Middle-click, the mouse wheel,
+or a two-finger touchpad scroll switches providers. In QML settings, turn off
+**Show usage value in the top bar** for an icon-only widget; the panel and
+tooltip keep the full details.
 Turn on **Show provider name in the top bar** to prefix the entry with the same
 three-letter code Waybar's `{vendor_short}` prints, so a bar cycling several
 providers says which one it is showing. Use **Top bar usage window** to pin the
@@ -334,6 +335,7 @@ Keychain entry is checked only after the env var and any inline key miss.
 | Mistral | API key (`MISTRAL_API_KEY` env or `[mistral] api_key` in config) | Opt in (`[mistral]`) and supply a key; ai-usagebar never discovers credentials on its own. The key needs the `see_org_inference_usage` permission. Reports the monthly API and Vibe Code budgets, plan, reset, and pay-as-you-go flags; the API budget is omitted when the plan does not expose one. |
 | MartLLM | API key (`MARTLLM_API_KEY` env or `[martllm] api_key` in config) | Opt in (`[martllm]`) to see the prepaid USD balance available for new requests. Funds held for in-flight requests are shown separately when present. No quota meter. |
 | Venice | Inference API key (`VENICE_API_KEY` env or `[venice] api_key` in config) | Enable `[venice]` for USD, DIEM, bundled credits, and the key's access status. No admin key or quota meter. |
+| OpenKodo | API key (`OPENKODO_API_KEY` env or `[openkodo] api_key` in config) | Enable `[openkodo]` for the 5-hour, weekly, and monthly plan windows with resets, plus estimated 5-hour requests per model. |
 | Experiential Labs | API key (`EXPLABS_API_KEY` env or `[explabs] api_key` in config) | Opt in. Reports the wallet and the current daily Free core token pool or paid credit allowance when the API reports one. |
 | Fireworks | API key (`FIREWORKS_API_KEY` env or `[fireworks] api_key`) and `[fireworks] account_id` | Opt in for rated USD cost month-to-date (UTC), including credit-covered usage. No wallet balance or quota meter. |
 | Muse Code | Existing file-based Muse CLI OAuth login | Enable `[muse-code]` after `muse login`. Reports subscription session/weekly quota and resets. Credentials are read only; Meta can omit quotas while the session window is idle. [Setup and limitations](docs/muse-code.md). |
@@ -564,8 +566,10 @@ currencies use their symbol; other codes follow the amount (for example,
 widget, draw a built-in vendor's mark for the custom entry; omit it to keep the
 `short_name` tag. The cache under `<cache>/ai-usagebar/custom/<id>` holds the
 projected snapshot (only the values the pointers selected, never the response
-body) with the same stale-while-revalidate rules as the built-in vendors, and
-an error names the failing pointer, never the response body or the key. The
+body) with the same stale-while-revalidate rules as the built-in vendors. It
+is tied to the `url`, `headers`, plan and row settings that produced it: edit a
+pointer, currency or `scale` and the next refresh fetches again instead of
+showing, or falling back to, the old figures. An error names the failing pointer, never the response body or the key. The
 `api_key_env` variable is scrubbed from every child process ai-usagebar
 spawns, like the built-in ones.
 
@@ -902,8 +906,10 @@ samples older than eight days on the next update. It contains percentages,
 timestamps and hashed metric identities, not account names or credentials.
 Samples follow the configured report entry. Metrics with the same label
 under different headings, such as Antigravity's session and weekly Gemini
-quotas, have separate trends. A reset that moves by up to
-90 minutes is the same window, since vendors report it with sub-second jitter.
+quotas, have separate trends. A partial refill such as Synthetic's next
+credit top-up updates the countdown without clearing the trend.
+For windows with a full reset, shifts of up to 90 minutes in the reported
+reset time count as the same window.
 Replacing the account in the same entry can reuse its samples until the reset
 moves further or the samples expire.
 Plain `usage --json` neither reads nor writes this trend cache. Fields that
@@ -1042,7 +1048,7 @@ The widget reads the providers and accounts already enabled in
   Cursor Models/Other Models and Gemini/Third-party models. With both pools on,
   the bar shows both figures, one per pool.
 - Right-click launches the TUI.
-- Middle-click or the mouse wheel switches providers.
+- Middle-click, the mouse wheel, or a two-finger touchpad scroll switches providers.
 - The selected provider or named account is remembered across shell reloads
   and sleep/unlock cycles. If it is later disabled, the configured primary is
   used instead.

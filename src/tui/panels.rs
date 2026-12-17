@@ -449,6 +449,17 @@ pub fn compact_cells(snapshot: &VendorSnapshot) -> (String, Vec<(String, PaceSev
             String::new(),
             vec![(usd(s.usd), crate::venice::vendor::severity(s))],
         ),
+        VendorSnapshot::OpenKodo(s) => {
+            let cells = [
+                ("5h", s.session.as_ref()),
+                ("wk", s.weekly.as_ref()),
+                ("mo", s.monthly.as_ref()),
+            ]
+            .into_iter()
+            .filter_map(|(label, window)| window.map(|window| pct(label, window.pct())))
+            .collect();
+            (crate::openkodo::vendor::plan_label(s), cells)
+        }
         VendorSnapshot::Fireworks(s) => (
             String::new(),
             vec![(
@@ -778,6 +789,7 @@ pub fn headline_pct(snapshot: &VendorSnapshot) -> Option<i32> {
             (s.five_hour.is_some() || s.weekly.is_some()).then_some(worst)
         }
         VendorSnapshot::Cline(s) => s.worst_pct(),
+        VendorSnapshot::OpenKodo(s) => s.worst_pct(),
         VendorSnapshot::MuseCode(s) => [s.session.as_ref(), s.weekly.as_ref()]
             .into_iter()
             .flatten()
@@ -920,6 +932,7 @@ pub(crate) fn sections_with_metadata_for(
                 VendorSnapshot::ExperientialLabs(s) => explabs_sections(s, now, pace_tolerance),
                 VendorSnapshot::MartLlm(s) => martllm_sections(s),
                 VendorSnapshot::Venice(s) => venice_sections(s),
+                VendorSnapshot::OpenKodo(s) => openkodo_sections(s, now, pace_tolerance),
                 VendorSnapshot::Fireworks(s) => fireworks_sections(s),
                 VendorSnapshot::Moonshot(s) => moonshot_sections(s, prefs),
                 VendorSnapshot::Grok(s) => grok_sections(s, prefs),
@@ -1050,7 +1063,7 @@ fn anthropic_api_sections(s: &crate::usage::AnthropicApiSnapshot) -> SectionBuil
     // notification dedupe key, the popover's stars and hidden rows, Omarchy's
     // pick of a balance row. The covered day changes daily, so it gets a row of
     // its own instead (#470).
-    match (s.limit.filter(|l| *l > 0.0), s.pct()) {
+    match (s.fmt_limit(), s.pct()) {
         (Some(limit), Some(pct)) => {
             let p = pct.clamp(0, 100) as u16;
             v.push_metric(
@@ -1058,7 +1071,7 @@ fn anthropic_api_sections(s: &crate::usage::AnthropicApiSnapshot) -> SectionBuil
                     label: "Spend (mo)".into(),
                     pct: p,
                     severity: severity_for(pct),
-                    value_label: format!("{} of ${:.0}", usd(s.spent), limit),
+                    value_label: format!("{} of {limit}", usd(s.spent)),
                     footnote: format!("{pct}% of monthly limit"),
                 },
                 None,
@@ -2219,6 +2232,51 @@ fn venice_sections(s: &crate::usage::VeniceSnapshot) -> SectionBuilder {
             label: label.into(),
             value,
         });
+    }
+    sections
+}
+
+fn openkodo_sections(
+    s: &crate::usage::OpenKodoSnapshot,
+    now: DateTime<Utc>,
+    tol: u32,
+) -> SectionBuilder {
+    use crate::openkodo::vendor::{SESSION_WINDOW, WEEKLY_WINDOW, model_rows, plan_label};
+
+    let mut sections = SectionBuilder::new(vec![Section::Title {
+        left: plan_label(s),
+        right: None,
+    }]);
+    for (label, window, duration) in [
+        ("Session (5h)", s.session.as_ref(), SESSION_WINDOW),
+        ("Weekly (7d)", s.weekly.as_ref(), WEEKLY_WINDOW),
+    ] {
+        if let Some(window) = window {
+            let window = window.to_usage_window(duration);
+            push_window(&mut sections, label, &window, now, tol, true);
+        }
+    }
+    // The period follows the subscription date, so it has no fixed length to
+    // pace against or report as `window_secs`.
+    if let Some(window) = s.monthly.as_ref() {
+        let pct = window.pct();
+        sections.push(Section::Spacer);
+        sections.push_metric(
+            Section::Metric {
+                label: "Monthly".into(),
+                pct: pct as u16,
+                severity: severity_for(pct),
+                value_label: format!("{pct}%"),
+                footnote: format!("Resets in {}", countdown::format(window.resets_at, now)),
+            },
+            window.resets_at,
+        );
+    }
+    if !s.models.is_empty() {
+        sections.push(Section::Spacer);
+        for (label, value) in model_rows(s) {
+            sections.push(Section::Text { label, value });
+        }
     }
     sections
 }
@@ -3485,6 +3543,52 @@ mod tests {
     }
 
     #[test]
+    fn openkodo_report_paces_fixed_windows_and_keeps_model_estimates_as_text() {
+        let window = |percent| {
+            Some(crate::usage::OpenKodoWindow {
+                percent,
+                resets_at: Some(now() + chrono::Duration::hours(1)),
+            })
+        };
+        let reading = VendorSnapshot::OpenKodo(crate::usage::OpenKodoSnapshot {
+            plan: Some("Pro".into()),
+            session: window(94.4),
+            weekly: window(48.3),
+            monthly: window(19.3),
+            models: vec![crate::usage::OpenKodoModel {
+                model: "example-model".into(),
+                used: 4,
+                limit: 19_323,
+            }],
+        });
+        assert_eq!(headline_pct(&reading), Some(94));
+        assert_eq!(compact_cells(&reading).0, "OpenKodo Pro");
+        let rows = sections_with_metadata_for(&ready(reading), now(), 5);
+        let metrics: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match &row.section {
+                Section::Metric { label, pct, .. } => {
+                    Some((label.as_str(), *pct, row.window, row.reset_at.is_some()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            metrics,
+            [
+                ("Session (5h)", 94, Some(chrono::Duration::hours(5)), true),
+                ("Weekly (7d)", 48, Some(chrono::Duration::days(7)), true),
+                ("Monthly", 19, None, true),
+            ]
+        );
+        assert!(rows.iter().any(|row| matches!(
+            &row.section,
+            Section::Text { label, value }
+                if label == "example-model" && value == "4 of ~19323 requests (5h)"
+        )));
+    }
+
+    #[test]
     fn martllm_report_shows_available_balance_without_inventing_quota() {
         for held_usd in [0.0, 0.35] {
             let reading = VendorSnapshot::MartLlm(crate::usage::MartLlmSnapshot {
@@ -3534,6 +3638,21 @@ mod tests {
         assert_eq!(headline_pct(&snapshot), None);
         let (_, cells) = compact_cells(&snapshot);
         assert_eq!(cells[0].0, "$42.50");
+    }
+
+    #[test]
+    fn fractional_monthly_limit_keeps_cents_in_anthropic_api_spend() {
+        let snapshot = VendorSnapshot::AnthropicApi(crate::usage::AnthropicApiSnapshot {
+            spent: 3.75,
+            limit: Some(7.50),
+            covered_through: None,
+        });
+        let sections = sections_for(&ready(snapshot), now(), 5);
+        let spend = sections.iter().find_map(|section| match section {
+            Section::Metric { value_label, .. } => Some(value_label.as_str()),
+            _ => None,
+        });
+        assert_eq!(spend, Some("$3.75 of $7.50"));
     }
 
     /// The spend row's label is its name to the notification dedupe key, the

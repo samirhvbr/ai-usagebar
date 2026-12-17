@@ -180,13 +180,23 @@ function providerIcon(entry) {
   return icon === "" ? "󰚩" : icon
 }
 
+// Account labels preserve case. Try the saved spelling before accepting a
+// case-insensitive match from older settings.
+function entriesMatchingId(list, wanted) {
+  var exact = list.filter(function(entry) { return entry.id === wanted })
+  if (exact.length > 0) return exact
+  var folded = wanted.toLowerCase()
+  return list.filter(function(entry) { return String(entry.id).toLowerCase() === folded })
+}
+
 function filteredEntries(entries, configuredProvider) {
   var list = Array.isArray(entries) ? entries : []
-  var wanted = String(configuredProvider || "").trim().toLowerCase()
+  var wanted = String(configuredProvider || "").trim()
   if (wanted === "") return list.slice()
-  var exact = list.filter(function(entry) { return String(entry.id).toLowerCase() === wanted })
-  if (exact.length > 0) return exact
-  return list.filter(function(entry) { return baseProvider(entry.id).toLowerCase() === wanted })
+  var matches = entriesMatchingId(list, wanted)
+  if (matches.length > 0) return matches
+  var base = wanted.toLowerCase()
+  return list.filter(function(entry) { return baseProvider(entry.id).toLowerCase() === base })
 }
 
 function selectedIndex(entries, selectedId) {
@@ -198,15 +208,13 @@ function selectedIndex(entries, selectedId) {
 function preferredEntryId(entries, primaryProvider, rememberedEntryId) {
   var list = Array.isArray(entries) ? entries : []
   if (list.length === 0) return ""
-  var remembered = cleanText(rememberedEntryId, 180).trim().toLowerCase()
-  for (var r = 0; r < list.length; r++)
-    if (String(list[r].id).toLowerCase() === remembered) return list[r].id
-  var primary = String(primaryProvider || "").toLowerCase()
-  for (var i = 0; i < list.length; i++)
-    if (String(list[i].id).toLowerCase() === primary) return list[i].id
-  for (var j = 0; j < list.length; j++)
-    if (baseProvider(list[j].id).toLowerCase() === primary) return list[j].id
-  return list[0].id
+  var remembered = cleanText(rememberedEntryId, 180).trim()
+  if (remembered !== "") {
+    var matches = entriesMatchingId(list, remembered)
+    if (matches.length > 0) return matches[0].id
+  }
+  var preferred = filteredEntries(list, primaryProvider)
+  return preferred.length > 0 ? preferred[0].id : list[0].id
 }
 
 function settingsWithOverrides(settings, moduleName, overrides) {
@@ -642,6 +650,8 @@ function brandFileFor(provider) {
       return "nous.svg"
     case "opencode-go":
       return "opencode.svg"
+    case "openkodo":
+      return "openkodo.svg"
     case "ollama":
       return "ollama.svg"
     case "muse-code":
@@ -1926,6 +1936,40 @@ function adjacentBarEntryId(entries, selectedId, delta) {
   var entry = list[next]
   return entry && entry.id !== undefined && entry.id !== null && entry.id !== ""
     ? String(entry.id) : ""
+}
+
+// Wheel and touchpad input over the bar, reduced to provider steps. Pass the
+// previous result back as `state` (or {} once the gesture settles); `step` is
+// 1 for the next provider, -1 for the previous one, 0 for none.
+//
+// Direction follows the shell's own widgets (Workspaces, media): a negative
+// delta, wheel down, is the next entry. A mouse notch (angle units only) is one
+// step, adding up smaller high-resolution deltas to 120 like Util.wheelSteps,
+// so a fast spin still moves once per notch. A two-finger swipe sends many
+// small pixel deltas on either axis; it steps once at 12 px and then holds
+// until the gesture settles.
+function barWheelStep(state, pixelX, pixelY, angleX, angleY) {
+  var prev = state || {}
+  var travel = Number(prev.travel) || 0
+  var held = {travel: travel, unit: prev.unit || "", latched: prev.latched === true, step: 0}
+  var pixels = pixelX !== 0 || pixelY !== 0
+  var x = pixels ? pixelX : angleX
+  var y = pixels ? pixelY : angleY
+  if (!isFinite(x) || !isFinite(y)) return held
+  var delta = Math.abs(x) >= Math.abs(y) ? x : y
+  if (delta === 0) return held
+  var unit = pixels ? "pixels" : "angle"
+  if (prev.unit !== unit || travel * delta < 0) travel = 0
+  if (unit === "angle") {
+    travel += Math.max(-120, Math.min(120, delta))
+    if (Math.abs(travel) < 120) return {travel: travel, unit: unit, latched: false, step: 0}
+    var notch = travel < 0 ? -120 : 120
+    return {travel: travel - notch, unit: unit, latched: false, step: notch < 0 ? 1 : -1}
+  }
+  if (prev.latched === true && prev.unit === unit) return held
+  travel += delta
+  if (Math.abs(travel) < 12) return {travel: travel, unit: unit, latched: false, step: 0}
+  return {travel: 0, unit: unit, latched: true, step: travel < 0 ? 1 : -1}
 }
 
 function providerDisplaySummary(rows) {

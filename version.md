@@ -1,7 +1,7 @@
 # Version — samirhvbr fork of ai-usagebar
 
-**Current version:** `0.8.7`
-**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `bcb2d7e9` (`v1.59.0`) — 86 commits of ours past it
+**Current version:** `0.8.8`
+**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `45ac054c` (36 commits after `v1.59.0`) — 87 commits of ours past it
 
 The **first semver in this file is ours**, and that is not cosmetic: everything
 that reads a version here takes the first one it finds. Pointing that at the
@@ -29,6 +29,17 @@ Where this fork's CI runs: [`docs/ci.md`](docs/ci.md).
 
 Newest first. Each `##` heading is literally the commit subject. The upstream's
 own changelog, where it has one, is left alone: it is their record, not ours.
+
+## 0.8.8 - sync upstream 45ac054c and preserve ShvIA and macOS integrations
+
+Integrates upstream `45ac054cf79f5d4fae7d551fe6409728884fd42a`.
+Includes PRs #770–#775 and #777–#779 for provider selection, quota trends
+and alerts, Copilot test reliability, macOS account discovery and stale
+rows, and fractional Anthropic API limits. Also brings OpenKodo usage,
+Omarchy touchpad switching, custom provider cache updates, and Vite 8.4.4.
+
+Retains ShvIA, the native macOS key editor, the medium WidgetKit extension,
+and the fork's GNOME controls.
 
 ## 0.8.7 - sync upstream v1.59.0 and preserve macOS integrations
 

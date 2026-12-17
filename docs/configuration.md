@@ -45,7 +45,7 @@ you make while the check is running.
 #                         # | moonshot | grok | supergrok | grokbot | antigravity | cursor
 #                         # | minimax | kiro | nous | opencode-go | commandcode
 #                         # | orcarouter | modelstudio | lyceum | martllm | explabs | fireworks | devin | cline | muse-code | droid
-#                         # | synthetic | mistral | venice
+#                         # | synthetic | mistral | venice | openkodo
 # Which vendors the Overview lists, in this order. The TUI tab bar leads with
 # the same list; enabled vendors left off it follow in the canonical order.
 # Omit for every enabled vendor. A repeated slug keeps its first occurrence;
@@ -88,7 +88,8 @@ enabled = false           # opt in, then press c in ai-usagebar-tui
 # Quota-threshold desktop notifications. On by default at 97%: a window that
 # crosses the threshold raises one notification per crossing (Linux uses
 # notify-send; macOS uses Notification Center; Windows delivery follows). A window re-arms only when
-# usage drops 7 points below the threshold or its reset moves later, and
+# usage drops 7 points below the threshold (0% for thresholds of 7 or less)
+# or its reset moves later, and
 # banked reset credits (Codex, SuperGrok) notify 48h before they expire.
 # [notifications]
 # enabled = true    # false turns every quota/expiry notification off
@@ -214,6 +215,11 @@ api_key_env = "MARTLLM_API_KEY"
 enabled = true              # disabled by default; use an inference key
 api_key_env = "VENICE_API_KEY"
 # api_key = "..."           # inline fallback; chmod 600 the file if used
+
+[openkodo]
+enabled = true              # disabled by default; enable after setting a key
+api_key_env = "OPENKODO_API_KEY"
+# api_key = "ok_live_..."   # inline fallback; chmod 600 the file if used
 
 [fireworks]
 enabled = true              # disabled by default
@@ -526,11 +532,12 @@ the enable switch and
 threshold in Preferences. Windows delivery is planned for a later release.
 
 One crossing is one notification. A key re-arms only when usage drops 7
-percentage points below the threshold (97 → below 90) or when the window's
-reset moves to a later instant by more than an hour and a half — a smaller move
-is the same window reported again, since vendors report the instant with
-sub-second drift between fetches and a rolling window slides it forward with
-the refresh interval — and the dedupe state lives in
+percentage points below the threshold (97 → below 90; for thresholds of 7 or
+less, when usage falls to 0%) or when the window's
+reset advances by more than an hour and a half in one step. Smaller forward
+moves update the comparison point, so a rolling reset that advances five
+minutes per refresh does not trigger another alert after 95 minutes.
+The dedupe state lives in
 `~/.cache/ai-usagebar/notifications.json` behind the same file locking as the
 vendor caches. Banked reset credits (Codex, SuperGrok) also notify once, 48
 hours before each credit expires. Bodies carry only vendor-reported reset or

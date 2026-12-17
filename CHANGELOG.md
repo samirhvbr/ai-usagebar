@@ -13,6 +13,14 @@
   worker and publishes only display readings, with freshness and no-data
   states, while preserving the existing CLI configuration and logins.
 
+- **OpenKodo plan usage:** Enable `[openkodo]` with a regular API key to see
+  the 5-hour, weekly and monthly plan windows with their resets, plus the
+  estimated 5-hour requests per model (#780).
+
+- **Omarchy bar: two-finger swipes switch the shown provider.** A touchpad
+  swipe on either axis moves one provider per swipe. When the bar shows one
+  provider, the outgoing chip slides out and the incoming chip slides in.
+
 ### Fixed
 
 - **Fork: widget test isolation.** The model and publisher tests run in a
@@ -27,6 +35,51 @@
   reachable from the checked commit. Unmerged upstream tags no longer force
   unrelated package-version bumps in this fork; imported released sections
   and version rollback remain protected.
+
+- A vertical touchpad swipe over the Omarchy bar no longer skips several
+  providers at once. The mouse wheel still moves one provider per notch, with
+  wheel down as the next one.
+
+- Anthropic API monthly limits retain cents in the bar, tooltip, placeholders,
+  TUI, and usage report. A $0.40 limit no longer appears as $0.
+
+- The legacy macOS dropdown hides old quota values when a refresh returns
+  only a loading message or warning for the selected provider.
+
+- The legacy macOS menu now lists named accounts when their TOML table
+  headers have trailing comments and respects `show_default_account = false`.
+
+- **Low notification thresholds re-arm:** With `[notifications] threshold` of 7
+  or less, the re-arm bound `threshold - 7` was zero or negative, so a metric
+  with no reset path could never notify again. Usage falling to 0% now re-arms
+  it; thresholds of 8 and above are unchanged (#769).
+
+- Quota alerts no longer repeat when small advances of a rolling reset
+  add up to more than 90 minutes without a new threshold crossing.
+
+- `usage --json --priorities` keeps the weekly Gemini consumption rate
+  separate from session usage even when the two windows reset together.
+
+- Omarchy now filters and restores the exact account you selected when two
+  account labels differ only in capitalization.
+
+- `usage --json --trend` keeps Synthetic's weekly quota history across
+  partial credit refills. The countdown still shows the next refill.
+
+- The KDE panel now stays within the selected vendor ring when a provider
+  disappears. Tabs, cards, and scrolling follow the same visible vendor.
+
+- Editing a `[[custom]]` provider's pointer, currency, plan mapping, URL, or
+  headers now refetches instead of reusing or falling back to the cached
+  reading made with the old settings. A cache written by an earlier version is
+  refetched once (#768).
+
+### Security
+
+- **The popover build uses Vite 8.4.4.** This fixes code injection through
+  the development server's virtual-module IDs (GHSA-p4f5-76q4-ffq7), which
+  affected only a dev server exposed to the network. The shipped popover is a
+  static build and was never affected (#783).
 
 ## [1.59.0] — 2026-12-14
 

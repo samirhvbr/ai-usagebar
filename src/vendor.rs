@@ -54,6 +54,7 @@ pub(crate) const VENDOR_SECRET_ENV_VARS: &[&str] = &[
     "DEEPRELAY_API_KEY",
     "MARTLLM_API_KEY",
     "VENICE_API_KEY",
+    "OPENKODO_API_KEY",
     "EXPLABS_API_KEY",
     "FIREWORKS_API_KEY",
 ];
@@ -223,6 +224,7 @@ pub enum VendorId {
     DeepRelay,
     Mistral,
     Venice,
+    OpenKodo,
 }
 
 /// How a provider authenticates. Drives what a frontend offers a provider that
@@ -284,6 +286,7 @@ impl VendorId {
             VendorId::ExperientialLabs => "explabs",
             VendorId::MartLlm => "martllm",
             VendorId::Venice => "venice",
+            VendorId::OpenKodo => "openkodo",
             VendorId::Fireworks => "fireworks",
             VendorId::Devin => "devin",
             VendorId::MuseCode => "muse-code",
@@ -331,6 +334,7 @@ impl VendorId {
             VendorId::ExperientialLabs => "Experiential Labs",
             VendorId::MartLlm => "MartLLM",
             VendorId::Venice => "Venice",
+            VendorId::OpenKodo => "OpenKodo",
             VendorId::Fireworks => "Fireworks",
             VendorId::Devin => "Devin",
             VendorId::MuseCode => "Muse Code",
@@ -379,6 +383,7 @@ impl VendorId {
             VendorId::ExperientialLabs => VendorId::ExperientialLabs.short_name(),
             VendorId::MartLlm => VendorId::MartLlm.short_name(),
             VendorId::Venice => VendorId::Venice.short_name(),
+            VendorId::OpenKodo => VendorId::OpenKodo.short_name(),
             VendorId::Fireworks => VendorId::Fireworks.short_name(),
             VendorId::Devin => VendorId::Devin.short_name(),
             VendorId::MuseCode => VendorId::MuseCode.short_name(),
@@ -429,6 +434,7 @@ impl VendorId {
             VendorId::ExperientialLabs => "xpl",
             VendorId::MartLlm => "ull",
             VendorId::Venice => "ven",
+            VendorId::OpenKodo => "okd",
             VendorId::Fireworks => "fwk",
             VendorId::Devin => "dvn",
             VendorId::MuseCode => "msc",
@@ -480,6 +486,7 @@ impl VendorId {
             VendorId::ExperientialLabs => "explabs",
             VendorId::MartLlm => "martllm",
             VendorId::Venice => "venice",
+            VendorId::OpenKodo => "openkodo",
             VendorId::Fireworks => "fireworks",
             VendorId::Devin => "devin",
             VendorId::MuseCode => "muse-code",
@@ -524,7 +531,8 @@ impl VendorId {
             | VendorId::Fireworks
             | VendorId::DeepRelay
             | VendorId::Mistral
-            | VendorId::Venice => AuthKind::ApiKey,
+            | VendorId::Venice
+            | VendorId::OpenKodo => AuthKind::ApiKey,
             // No credential of their own: another local product's session is
             // the login. Antigravity has no credential file at all (the binary
             // probes whichever local server answers), Cursor and Kiro read the
@@ -572,6 +580,7 @@ impl VendorId {
             VendorId::ExperientialLabs => "EXPLABS_API_KEY",
             VendorId::MartLlm => "MARTLLM_API_KEY",
             VendorId::Venice => "VENICE_API_KEY",
+            VendorId::OpenKodo => "OPENKODO_API_KEY",
             VendorId::Fireworks => "FIREWORKS_API_KEY",
             VendorId::DeepRelay => "DEEPRELAY_API_KEY",
             VendorId::Mistral => "MISTRAL_API_KEY",
@@ -656,7 +665,8 @@ impl VendorId {
             | VendorId::Fireworks
             | VendorId::DeepRelay
             | VendorId::Mistral
-            | VendorId::Venice => "Add an API key in Settings, then Refresh.",
+            | VendorId::Venice
+            | VendorId::OpenKodo => "Add an API key in Settings, then Refresh.",
         }
     }
 
@@ -702,13 +712,14 @@ impl VendorId {
             | VendorId::Fireworks
             | VendorId::DeepRelay
             | VendorId::Mistral
-            | VendorId::Venice => "",
+            | VendorId::Venice
+            | VendorId::OpenKodo => "",
         }
     }
 
     /// Whether first-run detection may enable this provider from local
-    /// credentials. Devin, Muse Code, Droid, Mistral and Fireworks stay opt-in
-    /// even when a credential is findable.
+    /// credentials. Devin, Muse Code, Droid, Mistral, Fireworks, Venice and OpenKodo
+    /// stay opt-in even when a credential is findable.
     pub const fn auto_detectable(self) -> bool {
         !matches!(
             self,
@@ -718,6 +729,7 @@ impl VendorId {
                 | VendorId::Mistral
                 | VendorId::Fireworks
                 | VendorId::Venice
+                | VendorId::OpenKodo
         )
     }
 
@@ -761,6 +773,7 @@ impl VendorId {
             VendorId::DeepRelay,
             VendorId::Mistral,
             VendorId::Venice,
+            VendorId::OpenKodo,
         ]
     }
 

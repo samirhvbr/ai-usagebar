@@ -329,18 +329,20 @@ assert.match(barWidgetSource, /Model\.chipHitGaps\(index,\s*chipRepeater\.count,
 // added to the widget's width a second time.
 assert.match(barWidgetSource, /fixedWidth:\s*root\.bar\s*&&\s*root\.bar\.vertical\s*\?\s*-1\s*:\s*chipRow\.implicitWidth\n/);
 assert.match(barWidgetSource, /height:\s*button\.height/);
+assert.match(barWidgetSource, /id:\s*providerSlot\s*\n\s*width:\s*chipStrip\.implicitWidth\s*\n\s*height:\s*button\.height/, 'provider slot height must not bind back to chipRow.height');
 assert.match(barWidgetSource, /width:\s*chipContent\.implicitWidth\s*\+\s*hitGaps\.left\s*\+\s*hitGaps\.right/);
 assert.match(barWidgetSource, /x:\s*chipHit\.hitGaps\.left/);
 // While the panel is open the chips it is not showing step back, so the bar
 // says which entry the panel belongs to. The placeholders for a lone, vertical
 // or empty bar carry no id, so they never dim, and the click column above the
 // content keeps full opacity.
-assert.match(barWidgetSource, /opacity:\s*root\.opened\s*&&\s*root\.panelItem\s*&&\s*modelData\.id\s*\n\s*&&\s*modelData\.id\s*!==\s*root\.panelItem\.selectedEntryId\s*\?\s*0\.45\s*:\s*1/);
+assert.match(barWidgetSource, /opacity:\s*root\.opened\s*&&\s*root\.panelItem\s*&&\s*chipId\s*\n\s*&&\s*chipId\s*!==\s*root\.panelItem\.selectedEntryId\s*\?\s*0\.45\s*:\s*1/);
 assert.match(barWidgetSource, /Behavior on opacity\s*\{\s*\n\s*NumberAnimation\s*\{\s*duration:\s*140/);
 // The chip row's own spacing is the whole gap between the brand mark and its
 // value; a spacer item there gets that spacing on both sides, so the icon sits
 // nearer the previous chip's value than its own.
-assert.match(barWidgetSource, /id:\s*chipContent[\s\S]*?spacing:\s*Style\.space\(4\)/);
+assert.match(barWidgetSource, /component ChipContent: Row \{[\s\S]*?spacing:\s*Style\.space\(4\)/);
+assert.match(barWidgetSource, /id:\s*chipContent\s*\n\s*x:\s*chipHit\.hitGaps\.left\s*\n\s*anchors\.verticalCenter:\s*parent\.verticalCenter\s*\n\s*chip:\s*chipHit\.chip/);
 assert.doesNotMatch(barWidgetSource, /BrandMark\s*\{[^}]*\}\s*\n\s*Item\s*\{/);
 assert.match(barWidgetSource, /function\s+triggerPress\s*\(buttonCode\)/);
 assert.match(barWidgetSource, /root\.panelItem\.openEntry\(chipHit\.chip\.id\s*\|\|\s*""\)/);
@@ -617,6 +619,20 @@ assert.equal(model.preferredEntryId(openRouterAccounts, 'openrouter', 'openroute
 assert.equal(model.preferredEntryId(openRouterAccounts, 'openrouter', 'openrouter@missing'),
   'openrouter@work');
 
+// Distinct labels may differ only in case. The first case-insensitive match
+// must not displace a later exact match on selection or settings reload.
+const mixedCaseAccounts = model.parseReport(JSON.stringify({entries: [
+  {id: 'openrouter@Work', sections: [{type: 'metric', label: 'Spend', percent: 2}]},
+  {id: 'openrouter@work', sections: [{type: 'metric', label: 'Spend', percent: 93}]}
+]})).entries;
+assert.deepEqual(Array.from(model.filteredEntries(mixedCaseAccounts, 'openrouter@work'),
+  entry => entry.id), ['openrouter@work']);
+assert.equal(model.preferredEntryId(mixedCaseAccounts, 'openrouter', 'openrouter@work'),
+  'openrouter@work');
+assert.equal(model.preferredEntryId(mixedCaseAccounts, 'openrouter@work'), 'openrouter@work');
+assert.equal(model.filteredEntries(mixedCaseAccounts, 'openrouter').length, 2);
+assert.equal(model.filteredEntries(openRouterAccounts, 'OPENROUTER@WORK')[0].id, 'openrouter@work');
+
 const priorWidgetSettings = {
   provider: '', refreshIntervalSec: 90, futureSetting: {keep: true}, id: 'stale-id'
 };
@@ -710,6 +726,13 @@ assert.doesNotMatch(droidMark, /<(?:script|image|foreignObject|use)\b|\bhref\s*=
 assert.equal(model.brandIconFile({id: 'zai'}), 'zhipu.svg');
 assert.equal(model.brandIconFile({id: 'kimi'}), 'kimi.svg');
 assert.equal(model.brandIconFile({id: 'opencode-go'}), 'opencode.svg');
+assert.equal(model.brandIconFile({id: 'openkodo'}), 'openkodo.svg');
+assert.equal(model.brandIconFile({id: 'openkodo@work'}), 'openkodo.svg');
+const openkodoMark = fs.readFileSync(new URL('./icons/openkodo.svg', import.meta.url), 'utf8');
+// White source artwork is needed for BrandMark's runtime colorization.
+assert.match(openkodoMark, /<svg\b[^>]*\bfill="#ffffff"/);
+assert.match(openkodoMark, /\bstroke="#ffffff"/);
+assert.doesNotMatch(openkodoMark, /currentColor|<(?:script|image|foreignObject|use)\b|\bhref\s*=|\bon\w+\s*=/i);
 assert.equal(model.brandIconFile({id: 'ollama'}), 'ollama.svg');
 assert.equal(model.brandIconFile({id: 'ollama@work'}), 'ollama.svg');
 assert.equal(model.brandIconFile({id: 'custom:ollama', brand: 'ollama'}), 'ollama.svg');
@@ -777,7 +800,7 @@ assert.equal(model.brandIconFile({id: 'anthropic', brand: 'openai'}), 'openai.sv
 const slugs = [
   'anthropic', 'anthropic_api', 'openai', 'copilot', 'zai', 'openrouter',
   'deepseek', 'kimi', 'kilo', 'novita', 'moonshot', 'grok', 'supergrok', 'grokbot',
-  'antigravity', 'cursor', 'minimax', 'kiro', 'nous', 'opencode-go', 'lyceum', 'commandcode', 'devin', 'ollama', 'orcarouter', 'muse-code', 'droid', 'mistral'
+  'antigravity', 'cursor', 'minimax', 'kiro', 'nous', 'opencode-go', 'lyceum', 'commandcode', 'devin', 'ollama', 'orcarouter', 'muse-code', 'droid', 'mistral', 'openkodo'
 ];
 const byMark = {};
 for (const slug of slugs) {
@@ -2259,7 +2282,7 @@ assert.equal(model.cursorPoolOf(null), '');
   assert.match(settingsForm, /Keys\.onEscapePressed:\s*closeRequested\(\)/);
   assert.match(panel, /labelOnly:\s*chip\.labelOnly/);
   assert.match(panel, /if \(showProvider \|\| chip\.labelOnly === true\)/);
-  assert.match(barWidgetSource, /visible:\s*chipHit\.chip\.labelOnly !== true/);
+  assert.match(barWidgetSource, /visible:\s*!content\.labelOnly/);
   assert.match(settingsForm, /signal showAsRequested\(string value\)/);
   assert.match(settingsForm, /modelData\.labelKey !== ""\s*\? root\.tr\(modelData\.labelKey\)/, 'window rows are worded in the UI language');
   assert.match(settingsForm, /signal metricToggleRequested\(string entryId, string key\)/);
@@ -2321,6 +2344,37 @@ assert.equal(model.cursorPoolOf(null), '');
   assert.equal(model.adjacentBarEntryId(bar, 'a', 0), '');
   assert.equal(model.adjacentBarEntryId(null, 'a', 1), '');
 
+  // Feed a sequence of [pixelX, pixelY, angleX, angleY] events through the
+  // reducer, as the bar does, and collect the provider steps it takes.
+  const wheelSteps = (events, state = {}) => events.map(([px, py, ax, ay]) => {
+    state = model.barWheelStep(state, px, py, ax, ay);
+    return state.step;
+  }).filter(step => step !== 0);
+  // A mouse notch is one step; wheel down (negative) is next, as in the
+  // shell's Workspaces and media widgets.
+  assert.deepEqual(wheelSteps([[0, 0, 0, -120]]), [1]);
+  assert.deepEqual(wheelSteps([[0, 0, 0, 120]]), [-1]);
+  assert.deepEqual(wheelSteps([[0, 0, 0, -120], [0, 0, 0, -120], [0, 0, 0, -120]]), [1, 1, 1],
+    'a fast spin moves once per notch, not once per burst');
+  assert.deepEqual(wheelSteps([[0, 0, 0, -40], [0, 0, 0, -40], [0, 0, 0, -40]]), [1],
+    'high-resolution wheels add up to a notch');
+  assert.deepEqual(wheelSteps([[0, 0, 0, -480]]), [1], 'a scaled notch still moves once');
+  assert.deepEqual(wheelSteps([[0, 0, 0, -60], [0, 0, 0, 60]]), [], 'a reversal starts over');
+  // A two-finger swipe steps once on either axis, whatever its length.
+  const swipe = (dx, dy) => Array.from({length: 30}, () => [dx, dy, dx * 8, dy * 8]);
+  assert.deepEqual(wheelSteps(swipe(0, -3)), [1]);
+  assert.deepEqual(wheelSteps(swipe(0, 3)), [-1]);
+  assert.deepEqual(wheelSteps(swipe(-3, 1)), [1], 'the dominant axis decides');
+  assert.deepEqual(wheelSteps(swipe(3, -1)), [-1]);
+  assert.deepEqual(wheelSteps([[0, -5, 0, 0], [0, -5, 0, 0]]), [], 'below 12 px nothing moves');
+  // Once the gesture settles (the bar resets the state), the next swipe steps.
+  const latched = model.barWheelStep({}, 0, -20, 0, 0);
+  assert.equal(latched.step, 1);
+  assert.equal(model.barWheelStep(latched, 0, -20, 0, 0).step, 0);
+  assert.equal(model.barWheelStep({}, 0, -20, 0, 0).step, 1);
+  assert.equal(model.barWheelStep({}, NaN, 0, 0, 0).step, 0);
+  assert.equal(model.barWheelStep({}, 0, 0, 0, 0).step, 0);
+  assert.equal(model.barWheelStep(null, 0, 0, 0, -120).step, 1);
 }
 
 {
@@ -2335,8 +2389,30 @@ assert.equal(model.cursorPoolOf(null), '');
   assert.match(panel, /function selectAdjacentBarEntry\(delta\)/);
   assert.match(panel, /Model\.adjacentBarEntryId\(barEntries, selectedEntryId, delta\)/);
   assert.match(panel, /selectEntry\(root\.entryIndex \+ dx\)/, 'panel keys still walk every tab');
-  assert.match(barWidgetSource, /function nextEntry\(\) \{\n\s*if \(panelItem\) panelItem\.selectAdjacentBarEntry\(1\)/);
-  assert.match(barWidgetSource, /selectAdjacentBarEntry\(delta < 0 \? 1 : -1\)/);
+  assert.match(barWidgetSource, /function stepEntry\(direction\) \{\s*if \(!panelItem \|\| !direction\) return\s*var dir = direction > 0 \? 1 : -1\s*pendingStepDirection = dir\s*pendingStepAt = Date\.now\(\)\s*panelItem\.selectAdjacentBarEntry\(dir\)/);
+  assert.match(barWidgetSource, /function nextEntry\(\) \{\s*root\.stepEntry\(1\)/);
+  assert.match(barWidgetSource, /function handleEntryWheel\(wheel\)/);
+  assert.match(barWidgetSource, /root\.entryWheel = Model\.barWheelStep\(root\.entryWheel, wheel\.pixelDelta\.x,\s*wheel\.pixelDelta\.y, wheel\.angleDelta\.x, wheel\.angleDelta\.y\)/);
+  assert.match(barWidgetSource, /if \(root\.entryWheel\.step !== 0\) root\.stepEntry\(root\.entryWheel\.step\)/);
+  assert.match(barWidgetSource, /onTriggered: root\.entryWheel = \(\{\}\)/);
+  assert.doesNotMatch(barWidgetSource, /wheel\.inverted/, 'direction follows the shell widgets, not the finger');
+  assert.doesNotMatch(barWidgetSource, /selectAdjacentBarEntry\(1\)/);
+  // Chip switch transition matches the hardware monitor carousel: departing
+  // chip slides out (110 ms) while fading (85 ms), incoming slides in with
+  // OutBack overshoot (210 ms) while fading (130 ms), only for one horizontal
+  // chip, with the departing chip mirrored as an overlay.
+  assert.match(barWidgetSource, /function startChipSwitch\(chip, direction\) \{\s*var dir = direction > 0 \? 1 : -1\s*var span = Math\.max\(button\.width, chipRow\.implicitWidth, 48\)/);
+  assert.match(barWidgetSource, /departingChip = chip\s*\n\s*incomingChipOffset = -dir \* span\s*\n\s*outgoingChipOffset = 0\s*\n\s*outgoingChipTarget = dir \* span\s*\n\s*incomingChipOpacity = 0\s*\n\s*outgoingChipOpacity = 1\s*\n\s*chipSwitch\.restart\(\)/);
+  assert.match(barWidgetSource, /NumberAnimation \{\s*\n\s*target: root\s*\n\s*property: "incomingChipOffset"\s*\n\s*to: 0\s*\n\s*duration: 210\s*\n\s*easing\.type: Easing\.OutBack\s*\n\s*easing\.overshoot: 0\.8/);
+  assert.match(barWidgetSource, /NumberAnimation \{\s*\n\s*target: root\s*\n\s*property: "incomingChipOpacity"\s*\n\s*to: 1\s*\n\s*duration: 130\s*\n\s*easing\.type: Easing\.OutCubic/);
+  assert.match(barWidgetSource, /NumberAnimation \{\s*\n\s*target: root\s*\n\s*property: "outgoingChipOffset"\s*\n\s*to: root\.outgoingChipTarget\s*\n\s*duration: 110\s*\n\s*easing\.type: Easing\.OutCubic/);
+  assert.match(barWidgetSource, /NumberAnimation \{\s*\n\s*target: root\s*\n\s*property: "outgoingChipOpacity"\s*\n\s*to: 0\s*\n\s*duration: 85\s*\n\s*\}/);
+  assert.match(barWidgetSource, /function canAnimateChipSwitch\(previous, next\) \{\s*if \(!previous \|\| !next \|\| previous\.length !== 1 \|\| next\.length !== 1\) return false\s*if \(root\.bar && root\.bar\.vertical\) return false/);
+  assert.match(barWidgetSource, /onBarChipListChanged: root\.handleBarChipsChanged\(\)/);
+  assert.match(barWidgetSource, /id: departingChipView\s*\n\s*visible: root\.departingChip !== null\s*\n\s*anchors\.centerIn: parent\s*\n\s*chip: root\.departingChip\s*\n\s*opacity: root\.departingChip !== null \? root\.outgoingChipOpacity : 0\s*\n\s*transform: Translate \{ x: root\.outgoingChipOffset \}/);
+  assert.match(barWidgetSource, /onFinished: root\.departingChip = null/);
+  assert.match(barWidgetSource, /acceptedButtons:\s*Qt\.NoButton\s*\n\s*onWheel:\s*function\(wheel\)\s*\{\s*wheel\.accepted = root\.handleEntryWheel\(wheel\)/);
+  assert.doesNotMatch(barWidgetSource, /onWheelMoved:/, 'the overlay owns the wheel so a swipe cannot step twice');
   assert.doesNotMatch(barWidgetSource, /selectEntry\(/);
   const chips=model.barChips([],null,true,true,true,false,false,false,'auto','used',true);
   assert.equal(chips.length,1,'all hidden retains a generic clickable icon');

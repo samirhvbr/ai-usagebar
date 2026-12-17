@@ -521,6 +521,7 @@ pub enum VendorSnapshot {
     ExperientialLabs(crate::explabs::Snapshot),
     MartLlm(MartLlmSnapshot),
     Venice(VeniceSnapshot),
+    OpenKodo(OpenKodoSnapshot),
     Fireworks(FireworksSnapshot),
     Devin(DevinSnapshot),
     Droid(DroidSnapshot),
@@ -677,6 +678,13 @@ pub struct AnthropicApiSnapshot {
 impl Eq for AnthropicApiSnapshot {}
 
 impl AnthropicApiSnapshot {
+    /// Keep whole-dollar budgets compact while preserving cents.
+    pub fn fmt_limit(&self) -> Option<String> {
+        self.limit
+            .filter(|l| l.is_finite() && *l > 0.0)
+            .map(|limit| crate::format::usd(limit).trim_end_matches(".00").to_owned())
+    }
+
     /// Spend as an integer percentage of the configured limit; `None` when no
     /// positive limit is set.
     pub fn pct(&self) -> Option<i32> {
@@ -794,6 +802,64 @@ pub struct VeniceSnapshot {
 }
 
 impl Eq for VeniceSnapshot {}
+
+/// OpenKodo's plan shares. A window the API does not report is `None`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpenKodoSnapshot {
+    pub plan: Option<String>,
+    /// The fixed 5-hour block.
+    pub session: Option<OpenKodoWindow>,
+    /// The fixed 7-day block.
+    pub weekly: Option<OpenKodoWindow>,
+    /// The whole plan, until the subscription period ends.
+    pub monthly: Option<OpenKodoWindow>,
+    /// Models with traffic in the 5-hour block.
+    pub models: Vec<OpenKodoModel>,
+}
+
+impl Eq for OpenKodoSnapshot {}
+
+impl OpenKodoSnapshot {
+    /// The most-exhausted window.
+    pub fn worst_pct(&self) -> Option<i32> {
+        [&self.session, &self.weekly, &self.monthly]
+            .into_iter()
+            .flatten()
+            .map(OpenKodoWindow::pct)
+            .max()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct OpenKodoWindow {
+    /// Share used, as the API states it.
+    pub percent: f64,
+    pub resets_at: Option<DateTime<Utc>>,
+}
+
+impl Eq for OpenKodoWindow {}
+
+impl OpenKodoWindow {
+    pub fn pct(&self) -> i32 {
+        i32::from(crate::format::clamp_pct(self.percent))
+    }
+
+    pub fn to_usage_window(&self, window_duration: chrono::Duration) -> UsageWindow {
+        UsageWindow {
+            utilization_pct: self.pct(),
+            resets_at: self.resets_at,
+            window_duration,
+        }
+    }
+}
+
+/// Requests one model used against the API's estimate of its 5-hour limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenKodoModel {
+    pub model: String,
+    pub used: u64,
+    pub limit: u64,
+}
 
 /// Fireworks' rated month-to-date cost, not a wallet balance or spending cap.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
