@@ -1644,6 +1644,13 @@ fn json_rows(entries: &[Entry]) -> Vec<serde_json::Value> {
             // newer producers keep the documented tolerant JSON contract.
             if let Some(brand) = &entry.brand {
                 row["brand"] = json!(brand);
+                // Follows the brand, so a `[[custom]]` provider that borrowed
+                // a built-in's mark also borrows its color.
+                if let Some(color) = crate::vendor::VendorId::from_slug(brand)
+                    .and_then(crate::vendor::VendorId::brand_color)
+                {
+                    row["brand_color"] = json!(color);
+                }
             }
             if let Some(activity) = &entry.activity {
                 row["activity"] = json!({
@@ -2531,6 +2538,44 @@ mod tests {
         assert_eq!(value["entries"][0]["short_name"], "cur");
         assert_eq!(value["entries"][0]["icon"], VendorId::Cursor.bar_icon());
         assert_eq!(value["entries"][0]["brand"], VendorId::Cursor.slug());
+        // Cursor's mark is black or white by design: no color to tint it with.
+        assert!(value["entries"][0].get("brand_color").is_none());
+    }
+
+    /// The brand color travels with the brand, so every Claude account, and a
+    /// `[[custom]]` provider that borrowed Claude's mark, is tinted alike.
+    #[test]
+    fn brand_color_follows_the_brand_of_each_entry() {
+        let now = Utc::now();
+        let failed = TabState::error("not signed in");
+        let account = entry_from_state(&TabId::account("work"), &failed, now);
+
+        let spec = crate::config::CustomProviderConfig {
+            brand: Some("anthropic".into()),
+            ..custom_spec("relay", true)
+        };
+        let config = Config {
+            custom: vec![spec],
+            ..Default::default()
+        };
+        let borrowed =
+            entry_from_state_with_config(&config, &TabId::custom(&config.custom[0]), &failed, now);
+        let plain = entry_from_state_with_config(
+            &config,
+            &TabId::custom(&crate::config::CustomProviderConfig {
+                brand: None,
+                ..custom_spec("plain", true)
+            }),
+            &failed,
+            now,
+        );
+
+        let value: serde_json::Value =
+            serde_json::from_str(&render_json_for_primary(&[account, borrowed, plain], None))
+                .unwrap();
+        assert_eq!(value["entries"][0]["brand_color"], "#d97757");
+        assert_eq!(value["entries"][1]["brand_color"], "#d97757");
+        assert!(value["entries"][2].get("brand_color").is_none());
     }
 
     #[test]
@@ -3904,6 +3949,101 @@ mod tests {
                 assert_eq!(monthly["detail"], "Resets in 13d 0h");
                 assert!(!rows.iter().any(|row| row["label"] == "Weekly quota"));
             }
+        }
+    }
+
+    #[test]
+    fn report_json_omits_pace_details_alongside_missing_elapsed_percent() {
+        let now = "2026-11-23T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let render = |tab, snapshot| {
+            let state = TabState::Ready(Box::new(ReadyTab {
+                snapshot,
+                stale: false,
+                last_error: None,
+                fetched_at: None,
+                display: Default::default(),
+            }));
+            let mut entries = [entry_from_state(&tab, &state, now)];
+            annotate_usage(&mut entries, None, now);
+            serde_json::from_str::<serde_json::Value>(&render_json_for_primary(&entries, None))
+                .unwrap()
+        };
+
+        let ollama = VendorSnapshot::Ollama(crate::usage::OllamaSnapshot {
+            plan: "pro".into(),
+            session: Some(crate::usage::UsageWindow {
+                utilization_pct: 82,
+                resets_at: None,
+                window_duration: chrono::Duration::hours(5),
+            }),
+            weekly: Some(crate::usage::UsageWindow {
+                utilization_pct: 23,
+                resets_at: Some(now),
+                window_duration: chrono::Duration::days(7),
+            }),
+            monthly: None,
+            session_models: Vec::new(),
+            weekly_models: Vec::new(),
+            monthly_models: Vec::new(),
+            activity_cost: None,
+            activity_period: None,
+            credits: None,
+        });
+        let ollama_json = render(TabId::vendor(VendorId::Ollama), ollama);
+        for field in ["metrics", "sections"] {
+            let rows = ollama_json["entries"][0][field].as_array().unwrap();
+            let session = rows
+                .iter()
+                .find(|row| row["label"] == "Session (5h)")
+                .unwrap();
+            assert!(session.get("elapsed_percent").is_none());
+            assert_eq!(session["detail"], "Resets in —");
+            let weekly = rows.iter().find(|row| row["label"] == "Weekly").unwrap();
+            assert!(weekly.get("elapsed_percent").is_none());
+            assert_eq!(weekly["detail"], "Resets in now");
+        }
+
+        let cursor = VendorSnapshot::Cursor(CursorSnapshot {
+            plan: "Ultra".into(),
+            auto_pct: 70,
+            api_pct: 30,
+            total_pct: 50,
+            unlimited: false,
+            on_demand_enabled: false,
+            on_demand_used_cents: None,
+            on_demand_limit_cents: None,
+            reset_at: Some(now),
+            cycle_start: Some(now - chrono::Duration::days(31)),
+            credits: Vec::new(),
+        });
+        let cursor_json = render(TabId::vendor(VendorId::Cursor), cursor);
+        for field in ["metrics", "sections"] {
+            let rows = cursor_json["entries"][0][field].as_array().unwrap();
+            let auto_row = rows
+                .iter()
+                .find(|row| row["label"] == "Cursor Models")
+                .unwrap();
+            assert!(auto_row.get("elapsed_percent").is_none());
+            assert_eq!(auto_row["detail"], "Auto + Composer");
+        }
+
+        let grokbot = VendorSnapshot::Grokbot(crate::usage::GrokbotSnapshot {
+            plan: "Grok Bot Plan".into(),
+            billed_by: None,
+            has_included_allowance: true,
+            weekly_pct: 42,
+            has_available_usage: true,
+            on_demand_enabled: false,
+            period_start: Some(now - chrono::Duration::days(7)),
+            reset_at: Some(now),
+            window: Some(chrono::Duration::days(7)),
+        });
+        let grokbot_json = render(TabId::vendor(VendorId::Grokbot), grokbot);
+        for field in ["metrics", "sections"] {
+            let rows = grokbot_json["entries"][0][field].as_array().unwrap();
+            let weekly = rows.iter().find(|row| row["label"] == "Weekly").unwrap();
+            assert!(weekly.get("elapsed_percent").is_none());
+            assert_eq!(weekly["detail"], "Resets in now");
         }
     }
 

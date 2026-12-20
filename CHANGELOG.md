@@ -13,14 +13,6 @@
   worker and publishes only display readings, with freshness and no-data
   states, while preserving the existing CLI configuration and logins.
 
-- **OpenKodo plan usage:** Enable `[openkodo]` with a regular API key to see
-  the 5-hour, weekly and monthly plan windows with their resets, plus the
-  estimated 5-hour requests per model (#780).
-
-- **Omarchy bar: two-finger swipes switch the shown provider.** A touchpad
-  swipe on either axis moves one provider per swipe. When the bar shows one
-  provider, the outgoing chip slides out and the incoming chip slides in.
-
 ### Fixed
 
 - **Fork: widget test isolation.** The model and publisher tests run in a
@@ -35,6 +27,54 @@
   reachable from the checked commit. Unmerged upstream tags no longer force
   unrelated package-version bumps in this fork; imported released sections
   and version rollback remain protected.
+
+## [1.61.0] — 2026-12-19
+
+### Added
+
+- **Brand-colored provider logos.** The tray popover tints Claude, Antigravity,
+  DeepSeek, Kiro and Mistral logos with a softened brand color; logos that are
+  black or white by design stay as they were, and an incident color still
+  wins. The Omarchy widget offers the same as `brandColors`, off by default.
+  `usage --json` carries the color as `brand_color` next to `brand`.
+
+### Changed
+
+- The tray popover's usage bars are green while a quota is on pace, yellow
+  over pace, orange under 20% left, and red when the quota will run out before
+  the reset or is spent. Calm bars were blue, and with no pace yet a bar turned
+  red at 20% left instead of 10%.
+
+### Fixed
+
+- The Omarchy panel no longer shows a lone "Gemini" button under the
+  Antigravity tab. The model-pool buttons appear only when there are at least
+  two pools to choose between.
+
+## [1.60.0] — 2026-12-18
+
+### Added
+
+- **OpenKodo plan usage:** Enable `[openkodo]` with a regular API key to see
+  the 5-hour, weekly and monthly plan windows with their resets, plus the
+  estimated 5-hour requests per model (#780).
+
+- **Omarchy bar: two-finger swipes switch the shown provider.** A touchpad
+  swipe on either axis moves one provider per swipe. When the bar shows one
+  provider, the outgoing chip slides out and the incoming chip slides in.
+
+### Fixed
+
+- When a Claude or Codex sign-in refresh fails with a timeout, a rate limit,
+  an outage, or an invalid reply, and there is no cached reading to show, the
+  real error is shown instead of a prompt to sign in again. A timeout no
+  longer goes on to request usage with the expired token, and a rate limit
+  starts the usual backoff even when its reply cannot be read (#789).
+
+- The TUI and the `detail` text of `usage --json` no longer show elapsed time
+  or pace for a window whose reset time is missing or already past, such as
+  `0% elapsed` or `100% elapsed`. This now matches `elapsed_percent`, which
+  was already omitted there (#791).
 
 - A vertical touchpad swipe over the Omarchy bar no longer skips several
   providers at once. The mouse wheel still moves one provider per notch, with
@@ -6283,7 +6323,9 @@ vendors. Highlights:
 - Live API smoke test suite (`make smoke`) that exercises the real
   undocumented endpoints to detect schema drift before users do.
 
-[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.59.0...HEAD
+[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.61.0...HEAD
+[1.61.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.60.0...v1.61.0
+[1.60.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.59.0...v1.60.0
 [1.59.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.58.0...v1.59.0
 [1.58.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.2...v1.58.0
 [1.57.2]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.1...v1.57.2

@@ -1,7 +1,7 @@
 # Version — samirhvbr fork of ai-usagebar
 
-**Current version:** `0.8.8`
-**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `45ac054c` (36 commits after `v1.59.0`) — 87 commits of ours past it
+**Current version:** `0.8.9`
+**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `1f494a31` (`v1.61.0`) — 88 commits of ours past it
 
 The **first semver in this file is ours**, and that is not cosmetic: everything
 that reads a version here takes the first one it finds. Pointing that at the
@@ -29,6 +29,15 @@ Where this fork's CI runs: [`docs/ci.md`](docs/ci.md).
 
 Newest first. Each `##` heading is literally the commit subject. The upstream's
 own changelog, where it has one, is left alone: it is their record, not ours.
+
+## 0.8.9 - sync upstream v1.61.0 and preserve ShvIA and native macOS features
+
+Integrates upstream v1.61.0 (`1f494a317b1a751d296d06f7eaef42a8983736d1`).
+Includes transient refresh error handling for Claude and Codex, pacing
+fixes for missing and expired resets, and provider colors in JSON reports,
+Omarchy and the tray popover. ShvIA keeps its existing neutral mark.
+
+Retains the native macOS menu, key editor, medium widget and GNOME controls.
 
 ## 0.8.8 - sync upstream 45ac054c and preserve ShvIA and macOS integrations
 
