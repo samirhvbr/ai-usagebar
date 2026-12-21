@@ -28,6 +28,63 @@
   unrelated package-version bumps in this fork; imported released sections
   and version rollback remain protected.
 
+## [1.62.0] — 2026-12-20
+
+### Added
+
+- **Codex individual spending limits (`{oai_spend_pct}`, `{oai_spend_reset}`).**
+  Show Codex individual spending limits and reset times on Business accounts
+  across the widget, TUI, macOS menu bar, GNOME top bar, and `usage --json`
+  report even when OpenAI omits five-hour and weekly usage windows.
+
+- **BF16 (`bf16`) provider.** Opt-in API-key provider reading available and
+  reserved USD balance, active tier, and live request concurrency from
+  `GET https://api.bf16.ai/v1/me` via `BF16_API_KEY`, `[bf16] api_key`, or
+  macOS Keychain (`[keychain] bf16`).
+
+### Fixed
+
+- Saving settings when no built-in provider is enabled no longer selects or
+  enables GitHub Copilot unless Copilot was explicitly chosen as primary
+  (#796).
+
+- **SuperGrok with Grok Build 2.x.** The 2.x CLI signs in through a unified
+  session the billing endpoint does not accept, and stops renewing the xAI
+  login it may have left behind, so the entry said the login had expired and
+  `grok login` did not clear it. SuperGrok now falls back to the CLI's own
+  `grok usage --json` for the included pool, its reset and the plan name,
+  before the ACP extension, and resolves `~/.local/bin/grok` automatically
+  when it links into `$GROK_HOME` (#735).
+
+- SuperGrok now returns a direct billing HTTP 429 to the rate-limit cache
+  policy before trying the Grok Build CLI fallback, so the five-minute
+  cooldown is armed instead of triggering a second billing request.
+
+- HTTP 429 and auth error statuses are now preserved across providers even when
+  an upstream error body exceeds the read limit or fails mid-read, keeping the
+  five-minute rate-limit cooldown armed.
+
+- `account add` now rejects a Claude account name already used as
+  `[anthropic] default_label` before creating its directory or saving a
+  configuration that could no longer be loaded.
+
+- Codex now keeps fresh usage and the available reset count when the separate
+  request for credit expiration dates times out.
+
+- The Grok Bot setup instructions now cover Windows, supported since
+  v1.25.0 (#234), including where the desktop app's session is read.
+
+- Quota alerts re-arm when a new window starts just below the threshold,
+  even if the reading that crosses it omits the reset time.
+
+- MCP `get_usage` and in-process refreshes now include `elapsed_percent` and
+  `projected_percent` for the same active quota windows as `usage --json`.
+
+- Experiential Labs' missing-key error now points to `[explabs]` in
+  `config.toml` instead of the nonexistent `[experiential labs]` section.
+  Other providers resolved through the shared default-account path also take
+  their section name directly from their config table (#793).
+
 ## [1.61.0] — 2026-12-19
 
 ### Added
@@ -6323,7 +6380,8 @@ vendors. Highlights:
 - Live API smoke test suite (`make smoke`) that exercises the real
   undocumented endpoints to detect schema drift before users do.
 
-[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.61.0...HEAD
+[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.62.0...HEAD
+[1.62.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.61.0...v1.62.0
 [1.61.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.60.0...v1.61.0
 [1.60.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.59.0...v1.60.0
 [1.59.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.58.0...v1.59.0

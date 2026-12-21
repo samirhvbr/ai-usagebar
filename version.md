@@ -1,7 +1,7 @@
 # Version — samirhvbr fork of ai-usagebar
 
-**Current version:** `0.8.9`
-**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `1f494a31` (`v1.61.0`) — 88 commits of ours past it
+**Current version:** `0.8.10`
+**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `73882ed2` (`v1.62.0`) — 89 commits of ours past it
 
 The **first semver in this file is ours**, and that is not cosmetic: everything
 that reads a version here takes the first one it finds. Pointing that at the
@@ -29,6 +29,16 @@ Where this fork's CI runs: [`docs/ci.md`](docs/ci.md).
 
 Newest first. Each `##` heading is literally the commit subject. The upstream's
 own changelog, where it has one, is left alone: it is their record, not ours.
+
+## 0.8.10 - sync upstream v1.62.0 and preserve ShvIA and macOS integrations
+
+Integrates upstream v1.62.0 (`73882ed20556e87ce74e93a7fa7a0e69be17ab10`).
+Includes PRs #797–#803, the settings fix for #796, Codex Business spending
+limits, the BF16 provider, and Grok Build 2.x usage support.
+
+Retains ShvIA, the native macOS key editor, the medium WidgetKit extension,
+and the fork's GNOME controls. The example lists ShvIA alongside the
+upstream providers.
 
 ## 0.8.9 - sync upstream v1.61.0 and preserve ShvIA and native macOS features
 

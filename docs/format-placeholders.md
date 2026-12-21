@@ -146,7 +146,13 @@ selects — most of the time both are `0`.
 `{oai_session_elapsed}`, `{oai_session_pace}`,
 `{oai_session_pace_indicator}`, `{oai_weekly_*}`,
 `{oai_code_review_pct}`, `{oai_credit_balance}`, `{oai_local_msgs}`,
-`{oai_cloud_msgs}`, `{oai_resets_available}`, `{oai_resets}`
+`{oai_cloud_msgs}`, `{oai_resets_available}`, `{oai_resets}`,
+`{oai_spend_pct}`, `{oai_spend_reset}`
+
+`{oai_spend_pct}` shows the percentage of the individual spending limit used.
+`{oai_spend_reset}` shows the time until it resets. Both are empty without
+an individual limit. The default widget uses these values when neither
+rolling window is available.
 
 Session and weekly families are empty when the API omits that window. The
 default widget automatically uses weekly values for a weekly-only response. The
@@ -163,7 +169,8 @@ An explicit reset timestamp from the API takes priority.
 the ones Codex lets you redeem by hand, not the automatic window rollover in
 `{oai_session_reset}`. `{oai_resets}` is the compact count (`2 resets
 available`). The panel lists each credit on its own row with title and
-expiry. Accounts that have never earned one report `0`.
+expiry. If the separate expiry request fails or times out, the usage and
+credit count remain available. Accounts that have never earned one report `0`.
 
 - `{oai_extra_limits}` lists Codex's *named* limits with their worst window
   (`GPT-5.3-Codex-Spark 34% · gpt-reserve 71%`), and is empty for an account
@@ -338,7 +345,7 @@ row and includes that pool when choosing the Overview headline.
 
 These cover the desktop app's weekly included-usage pool from
 `api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus`
-(Linux and macOS). The default format is `{gbt_weekly_pct}%`. Generic
+(Linux, macOS, Windows). The default format is `{gbt_weekly_pct}%`. Generic
 aliases are `{plan}` and `{weekly_pct}` / `{weekly_reset}`. There is no 5-hour
 session, so `{session_pct}` and its related placeholders remain empty.
 `{weekly_elapsed}` aliases `{gbt_weekly_elapsed}`, the elapsed percentage of
@@ -411,8 +418,9 @@ USD; the China service uses CNY.
 SuperGrok is the subscription path. It is separate from the Grok Management
 API prepaid balance. Billing comes from the endpoint the official Grok CLI
 uses for `/usage` (`cli-chat-proxy.grok.com/v1/billing`), with the CLI's
-`x.ai/billing` ACP extension as a fallback for builds where that endpoint is
-unavailable. That route is not published on docs.x.ai. See
+`grok usage --json` and then its `x.ai/billing` ACP extension as fallbacks
+when that endpoint cannot be used (Grok Build 2.x's unified sign-in, or an
+older build). That route is not published on docs.x.ai. See
 [docs/grok.md](grok.md).
 
 The HTTPS path reads the `key` from the login's `auth.json` and uses it inside
@@ -642,6 +650,15 @@ No quota percentage or reset is reported. The vendor short name is `ull`.
 `{ve_usd}`, `{ve_diem}`, and `{ve_credits}` show the three separate
 balances. `{ve_access}` is `available` or `blocked`. The bar defaults to
 `{ve_usd}`; the short name is `ven`. No percentage or reset is reported.
+
+## BF16
+
+`{bf16_balance}` is the available prepaid USD balance, and `{bf16_reserved}`
+is the reserved USD balance when reported. `{bf16_tier}` is the account rate
+tier, `{bf16_concurrency}` is live in-flight concurrency (`in_use/limit`), and
+`{bf16_rpm}` is the requests-per-minute limit when reported. Optional fields
+are empty when absent. The bar defaults to `{bf16_balance}`; the short name is
+`bfa`. No percentage or reset is reported.
 
 ## OpenKodo
 

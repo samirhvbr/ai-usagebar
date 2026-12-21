@@ -55,7 +55,7 @@ async fn fetch_billing_at(
         .map_err(|e| AppError::Transport(format!("Grok billing request failed: {e}")))?;
 
     let status = resp.status();
-    let bytes = read_body_capped(resp, MAX_BODY_BYTES).await?;
+    let bytes = crate::vendor::read_body_preserving_status(resp).await?;
     if !status.is_success() {
         let body: String = String::from_utf8_lossy(&bytes).chars().take(200).collect();
         return Err(AppError::Http {
@@ -92,10 +92,10 @@ pub async fn fetch_plan_display_with(auth_path: &Path, base_url: &str) -> Result
         .await
         .map_err(|e| AppError::Transport(format!("Grok settings request failed: {e}")))?;
     let status = resp.status();
-    let bytes = read_body_capped(resp, MAX_BODY_BYTES).await?;
     if !status.is_success() {
         return Ok(None);
     }
+    let bytes = read_body_capped(resp, MAX_BODY_BYTES).await?;
     let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     let display = parsed
         .get("subscription_tier_display")
@@ -117,6 +117,27 @@ pub(crate) fn read_billing_key(auth_path: &Path) -> Result<String> {
 const XAI_ISSUER: &str = "https://auth.x.ai";
 // Older Grok Build versions documented this exact auth.json key for the proxy.
 const LEGACY_SCOPE: &str = "https://accounts.x.ai/sign-in";
+
+/// Whether `auth.json` records a Grok Build 2.x unified `cursor::session` key.
+pub(crate) fn has_unified_session(auth_path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(auth_path) else {
+        return false;
+    };
+    if !metadata.is_file() || metadata.len() > MAX_AUTH_FILE_BYTES {
+        return false;
+    }
+    let Ok(bytes) = std::fs::read(auth_path) else {
+        return false;
+    };
+    let Ok(parsed) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    parsed
+        .get("cursor::session")
+        .and_then(|entry| entry.get("key"))
+        .and_then(Value::as_str)
+        .is_some_and(|key| !key.trim().is_empty())
+}
 
 fn xai_scope_priority(scope: &str, entry: &Value) -> Option<u8> {
     if entry

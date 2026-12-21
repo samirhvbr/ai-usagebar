@@ -88,6 +88,7 @@ pub struct Config {
     pub explabs: ExperientialLabsConfig,
     pub martllm: MartLlmConfig,
     pub venice: VeniceConfig,
+    pub bf16: Bf16Config,
     pub openkodo: OpenKodoConfig,
     pub fireworks: FireworksConfig,
     pub mistral: MistralConfig,
@@ -460,14 +461,20 @@ impl CredentialProbes<'static> {
     }
 }
 
+fn normalized_default_label(raw: &str) -> Option<String> {
+    let label = crate::display::sanitize_untrusted_line(raw);
+    let label = label.trim();
+    (!label.is_empty()).then(|| label.to_string())
+}
+
 impl AnthropicConfig {
     /// `default_label` as a single trimmed line, or `None` when unset or blank.
     /// Display only. Validation rejects control characters on load, so the
     /// line collapse here is a second guard for values built in code.
     pub fn resolved_default_label(&self) -> Option<String> {
-        let label = crate::display::sanitize_untrusted_line(self.default_label.as_deref()?);
-        let label = label.trim();
-        (!label.is_empty()).then(|| label.to_string())
+        self.default_label
+            .as_deref()
+            .and_then(normalized_default_label)
     }
 
     /// Every extra account: the explicit `[[anthropic.accounts]]` entries plus
@@ -748,6 +755,18 @@ pub fn add_anthropic_account_to_doc(
     let anthropic = anthropic
         .as_table_mut()
         .ok_or_else(|| AppError::Other("[anthropic] in config.toml is not a table".into()))?;
+
+    if anthropic
+        .get("default_label")
+        .and_then(Item::as_str)
+        .and_then(normalized_default_label)
+        .as_deref()
+        == Some(label)
+    {
+        return Err(AppError::Other(format!(
+            "anthropic account {label:?} is already used as [anthropic] default_label"
+        )));
+    }
 
     let accounts = anthropic
         .entry("accounts")
@@ -2278,6 +2297,25 @@ impl Default for VeniceConfig {
     }
 }
 
+/// BF16 prepaid balance, tier, and concurrency (`GET /v1/me`).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Bf16Config {
+    pub enabled: bool,
+    pub api_key_env: String,
+    pub api_key: Option<String>,
+}
+
+impl Default for Bf16Config {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            api_key_env: VendorId::Bf16.api_key_env().into(),
+            api_key: None,
+        }
+    }
+}
+
 /// OpenKodo's documented plan-usage endpoint.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
@@ -2488,7 +2526,7 @@ impl Default for SuperGrokConfig {
 /// Connect-RPC dashboard call. Distinct from `[grok]` (Management API prepaid
 /// dollars) and `[supergrok]` (Grok Build subscription). No API key: the
 /// credential is the app's own session in `sand-secrets.json` (read-only).
-/// Linux and macOS; Windows fails closed at fetch time.
+/// Supported on Linux, macOS and Windows.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct GrokbotConfig {
@@ -2497,16 +2535,18 @@ pub struct GrokbotConfig {
     pub enabled: bool,
     /// Override for the app's credential file (default
     /// `~/.config/Grok Bot/sand-secrets.json` on Linux,
-    /// `~/Library/Application Support/Grok Bot/sand-secrets.json` on macOS),
-    /// mirroring `[cursor] db_path` and `[kimi] credentials_path`.
+    /// `~/Library/Application Support/Grok Bot/sand-secrets.json` on macOS,
+    /// `%APPDATA%\Grok Bot\sand-secrets.json` on Windows). On Windows,
+    /// `Local State` must be in the same directory.
     pub secrets_path: Option<PathBuf>,
 }
 
-fn default_grok_binary() -> PathBuf {
+pub(crate) fn default_grok_binary() -> PathBuf {
     let executable = if cfg!(windows) { "grok.exe" } else { "grok" };
     let grok_home = std::env::var_os("GROK_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
         .or_else(|| crate::cache::home_dir().ok().map(|home| home.join(".grok")));
     grok_home
         .map(|home| home.join("bin").join(executable))
@@ -3427,6 +3467,7 @@ impl Config {
             self.explabs.api_key.as_deref(),
             self.martllm.api_key.as_deref(),
             self.venice.api_key.as_deref(),
+            self.bf16.api_key.as_deref(),
             self.openkodo.api_key.as_deref(),
             self.fireworks.api_key.as_deref(),
             self.mistral.api_key.as_deref(),
@@ -3541,6 +3582,7 @@ impl Config {
             VendorId::ExperientialLabs => self.explabs.enabled,
             VendorId::MartLlm => self.martllm.enabled,
             VendorId::Venice => self.venice.enabled,
+            VendorId::Bf16 => self.bf16.enabled,
             VendorId::OpenKodo => self.openkodo.enabled,
             VendorId::Fireworks => self.fireworks.enabled,
             VendorId::Mistral => self.mistral.enabled,
@@ -3576,6 +3618,7 @@ impl Config {
             VendorId::ExperientialLabs => &self.explabs.api_key_env,
             VendorId::MartLlm => &self.martllm.api_key_env,
             VendorId::Venice => &self.venice.api_key_env,
+            VendorId::Bf16 => &self.bf16.api_key_env,
             VendorId::OpenKodo => &self.openkodo.api_key_env,
             VendorId::Fireworks => &self.fireworks.api_key_env,
             VendorId::Mistral => &self.mistral.api_key_env,
@@ -3625,6 +3668,7 @@ impl Config {
             VendorId::ExperientialLabs => self.explabs.api_key.as_deref(),
             VendorId::MartLlm => self.martllm.api_key.as_deref(),
             VendorId::Venice => self.venice.api_key.as_deref(),
+            VendorId::Bf16 => self.bf16.api_key.as_deref(),
             VendorId::OpenKodo => self.openkodo.api_key.as_deref(),
             VendorId::Fireworks => self.fireworks.api_key.as_deref(),
             VendorId::Mistral => self.mistral.api_key.as_deref(),
@@ -3669,7 +3713,7 @@ impl Config {
     /// [`Config::resolve_account_api_key_for`] — the shared chain the
     /// `[keychain]` table serves both the account-array vendors and the
     /// single-key vendors the widget and TUI route the same way.
-    pub const KEYCHAIN_VENDORS: [VendorId; 20] = [
+    pub const KEYCHAIN_VENDORS: [VendorId; 21] = [
         VendorId::AnthropicApi,
         VendorId::Zai,
         VendorId::Openrouter,
@@ -3687,6 +3731,7 @@ impl Config {
         VendorId::ExperientialLabs,
         VendorId::MartLlm,
         VendorId::Venice,
+        VendorId::Bf16,
         VendorId::OpenKodo,
         VendorId::Fireworks,
         VendorId::Mistral,
@@ -3757,21 +3802,28 @@ impl Config {
         label: Option<&str>,
         keychain: Option<&KeychainLookup>,
     ) -> Result<String> {
-        // The missing-key error predates `display_name()`; Z.AI's always said
-        // "Zai", and its section is derived from this spelling.
+        // The missing-key error predates `display_name()`; keep the historic
+        // labels for Z.AI and Anthropic API while taking the TOML section
+        // directly from `config_section()`.
         let name = match id {
             VendorId::Zai => "Zai",
-            // Its section is derived from this spelling (`[anthropic_api]`).
             VendorId::AnthropicApi => "Anthropic_API",
             other => other.display_name(),
         };
+        let slug = id.config_section();
         let Some(label) = label else {
-            return resolve_api_key(name, self.api_key_env_for(id), self.inline_api_key(id))
+            return resolve_api_key_in_section(
+                name,
+                &format!("[{slug}]"),
+                self.api_key_env_for(id),
+                self.inline_api_key(id),
+            )
+            .or_else(|error| {
                 // Env and inline both missed: the `[keychain]` table's entry
                 // for this vendor's default account is the last source.
-                .or_else(|error| self.keychain_api_key(id.config_section(), keychain, error));
+                self.keychain_api_key(slug, keychain, error)
+            });
         };
-        let slug = id.config_section();
         let account = api_key_account(slug, self.api_key_accounts(id).unwrap_or(&[]), label)?;
         // Names the account and its array section; never a configured value.
         resolve_api_key_in_section(
@@ -5344,6 +5396,24 @@ enabled = false
     }
 
     #[test]
+    fn bf16_is_opt_in_and_resolves_its_inline_key() {
+        let vendor = VendorId::Bf16;
+        assert!(!Config::default().is_enabled(vendor));
+        assert!(!vendor.auto_detectable());
+        assert_eq!(Config::default().api_key_env_for(vendor), "BF16_API_KEY");
+        let config: Config =
+            toml::from_str("[bf16]\nenabled = true\napi_key_env = \"\"\napi_key = \"example-key\"")
+                .unwrap();
+        assert!(config.is_enabled(vendor));
+        assert_eq!(
+            config.resolve_account_api_key_for(vendor, None).unwrap(),
+            "example-key"
+        );
+        #[cfg(unix)]
+        assert!(config.has_inline_secrets());
+    }
+
+    #[test]
     fn openkodo_is_opt_in_and_resolves_its_inline_key() {
         let vendor = VendorId::OpenKodo;
         assert!(!Config::default().is_enabled(vendor));
@@ -6344,6 +6414,32 @@ api_key = "sk-ant-admin01-side"
                 .unwrap_err()
                 .to_string()
         );
+    }
+
+    #[test]
+    fn missing_key_errors_name_each_vendors_config_section() {
+        let mut config = Config::default();
+        config.explabs.api_key_env.clear();
+        config.ollama.api_key_env.clear();
+        config.anthropic_api.api_key_env.clear();
+        for (vendor, section) in [
+            (VendorId::ExperientialLabs, "[explabs]"),
+            (VendorId::Ollama, "[ollama]"),
+            (VendorId::AnthropicApi, "[anthropic_api]"),
+        ] {
+            let err = config
+                .resolve_account_api_key_for_with(vendor, None, None)
+                .unwrap_err()
+                .to_string();
+            let expected = format!("under {section} in ");
+            assert!(err.contains(&expected), "{vendor:?}: {err}");
+        }
+        let err = config
+            .resolve_account_api_key_for_with(VendorId::AnthropicApi, None, None)
+            .unwrap_err()
+            .to_string();
+        let prefix = "credentials error: Anthropic_API: ";
+        assert!(err.starts_with(prefix), "{err}");
     }
 
     #[test]

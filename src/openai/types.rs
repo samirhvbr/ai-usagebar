@@ -36,6 +36,7 @@ pub struct UsageResponse {
     pub rate_limit: Option<RateLimit>,
     pub code_review_rate_limit: Option<RateLimit>,
     pub credits: Option<CreditsBlock>,
+    pub spend_control: Option<SpendControl>,
     pub rate_limit_reset_credits: Option<ResetCreditsBlock>,
     /// Named limits alongside the main one — a reserved pool, a
     /// model-specific allowance. Each carries its own windows and can be the
@@ -85,6 +86,23 @@ pub struct Window {
     #[serde(default, deserialize_with = "de_opt_int_or_float")]
     pub reset_at: Option<i64>,
     /// Fallback when `reset_at` is absent. Unix seconds offset from "now".
+    #[serde(default, deserialize_with = "de_opt_int_or_float")]
+    pub reset_after_seconds: Option<i64>,
+}
+
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct SpendControl {
+    pub individual_limit: Option<IndividualLimit>,
+}
+
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct IndividualLimit {
+    #[serde(default, deserialize_with = "de_opt_non_negative_percent")]
+    pub used_percent: Option<f64>,
+    #[serde(default, deserialize_with = "de_opt_int_or_float")]
+    pub reset_at: Option<i64>,
     #[serde(default, deserialize_with = "de_opt_int_or_float")]
     pub reset_after_seconds: Option<i64>,
 }
@@ -163,6 +181,24 @@ where
     } else {
         Err(serde::de::Error::custom(format!(
             "percentage {value} outside 0..=100"
+        )))
+    }
+}
+
+fn de_opt_non_negative_percent<'de, D>(d: D) -> Result<Option<f64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = serde_json::Value::deserialize(d)?;
+    if v.is_null() {
+        return Ok(None);
+    }
+    let value = numeric_value::<D::Error>(v)?;
+    if value >= 0.0 {
+        Ok(Some(value))
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "spending limit percentage {value} must not be negative"
         )))
     }
 }
@@ -305,6 +341,20 @@ impl UsageResponse {
             .and_then(|c| c.primary_window)
             .map(|w| to_window(&w, chrono::Duration::days(7), observed_at));
 
+        let individual_limit = self
+            .spend_control
+            .and_then(|c| c.individual_limit)
+            .and_then(|limit| {
+                Some(crate::usage::OpenAiSpendLimit {
+                    used_pct: i32::from(crate::format::clamp_pct(limit.used_percent?)),
+                    resets_at: reset_deadline(
+                        limit.reset_at,
+                        limit.reset_after_seconds,
+                        observed_at,
+                    ),
+                })
+            });
+
         let credits = self.credits.map(|c| OpenAiCredits {
             balance: c.balance.unwrap_or_default(),
             has_credits: c.has_credits,
@@ -347,6 +397,7 @@ impl UsageResponse {
             session,
             weekly,
             code_review,
+            individual_limit,
             additional_limits,
             unavailable_models,
             credits,
@@ -486,17 +537,22 @@ fn to_window(
         Some(d) if w.limit_window_seconds > 0 => d,
         _ => default_dur,
     };
-    let resets_at = match w.reset_at {
-        Some(secs) => chrono::DateTime::<chrono::Utc>::from_timestamp(secs, 0),
-        None => w
-            .reset_after_seconds
-            .and_then(chrono::Duration::try_seconds)
-            .and_then(|d| observed_at?.checked_add_signed(d)),
-    };
     UsageWindow {
         utilization_pct: i32::from(crate::format::clamp_pct(w.used_percent)),
-        resets_at,
+        resets_at: reset_deadline(w.reset_at, w.reset_after_seconds, observed_at),
         window_duration: dur,
+    }
+}
+
+// Anchor relative resets to the original reading, including on cache hits.
+fn reset_deadline(
+    absolute: Option<i64>,
+    relative: Option<i64>,
+    observed_at: Option<DateTime<Utc>>,
+) -> Option<DateTime<Utc>> {
+    match absolute {
+        Some(secs) => DateTime::from_timestamp(secs, 0),
+        None => observed_at?.checked_add_signed(chrono::Duration::try_seconds(relative?)?),
     }
 }
 
@@ -778,6 +834,39 @@ mod tests {
                 .unwrap();
         assert_eq!(w.used_percent, 42.7);
         assert_eq!(w.limit_window_seconds, 604800);
+
+        let spend: UsageResponse = serde_json::from_str(
+            r#"{"spend_control":{"individual_limit":{"used_percent":"24.4","reset_after_seconds":"3600"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            spend
+                .into_snapshot(None)
+                .unwrap()
+                .individual_limit
+                .unwrap()
+                .used_pct,
+            24
+        );
+        let overage: UsageResponse = serde_json::from_str(
+            r#"{"spend_control":{"individual_limit":{"used_percent":135.0}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            overage
+                .into_snapshot(None)
+                .unwrap()
+                .individual_limit
+                .unwrap()
+                .used_pct,
+            100
+        );
+        assert!(
+            serde_json::from_str::<UsageResponse>(
+                r#"{"spend_control":{"individual_limit":{"used_percent":-5.0}}}"#,
+            )
+            .is_err()
+        );
 
         let r: UsageResponse = serde_json::from_str(
             r#"{"rate_limit":{"primary_window":{"used_percent":42.7,"limit_window_seconds":18000}}}"#,

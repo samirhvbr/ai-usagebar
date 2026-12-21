@@ -1502,24 +1502,26 @@ fn register_at(config_path: &Path, label: &str, home: Option<&Path>) -> Result<R
         |home| crate::config::tildify(&credential_file, home),
     );
 
-    let supports_scoped_login =
-        credential_file.file_name().and_then(|name| name.to_str()) == Some(".credentials.json");
-    if !already_existed || supports_scoped_login {
+    let prepare_directory = || -> Result<()> {
         let directory_was_missing = !account_dir.exists();
         std::fs::create_dir_all(&account_dir)
             .map_err(|error| AppError::io_at(&account_dir, error))?;
         if !already_existed || directory_was_missing {
             restrict_account_dir(&account_dir)?;
         }
-    }
-    // One locked read-modify-write, the same way the TUI's save and the
-    // tray's key check write the config: the entry is appended to the
-    // document as it stands under the lock, so a concurrent save is queued,
-    // not clobbered.
+        Ok(())
+    };
     if !already_existed {
+        // Validate against the locked document before creating a directory
+        // that accounts_dir could discover even if registration failed.
         crate::config::edit_config_document(config_path, |doc| {
-            crate::config::add_anthropic_account_to_doc(doc, label, &credential_display)
+            crate::config::add_anthropic_account_to_doc(doc, label, &credential_display)?;
+            prepare_directory()
         })?;
+    } else if credential_file.file_name().and_then(|name| name.to_str())
+        == Some(".credentials.json")
+    {
+        prepare_directory()?;
     }
 
     Ok(Registered {
@@ -1727,16 +1729,16 @@ fn register_codex_at(config_path: &Path, label: &str, home: &Path) -> Result<Reg
         let dir = auth_path
             .parent()
             .ok_or_else(|| AppError::Other("codex_auth_path has no parent directory".into()))?;
-        if !dir.exists() {
-            std::fs::create_dir_all(dir).map_err(|error| AppError::io_at(dir, error))?;
-            restrict_account_dir(dir)?;
-        }
-        // One locked read-modify-write, the same way the TUI's save and the
-        // tray's key check write the config: the entry is appended to the
-        // document as it stands under the lock, so a concurrent save is
-        // queued, not clobbered.
+        // Validate the label and locked document before creating `~/.codex-<label>`,
+        // matching Claude's `register_at` so rejected or path-separator labels never
+        // touch the filesystem.
         crate::config::edit_config_document(config_path, |doc| {
-            crate::config::add_openai_account_to_doc(doc, label, &display)
+            crate::config::add_openai_account_to_doc(doc, label, &display)?;
+            if !dir.exists() {
+                std::fs::create_dir_all(dir).map_err(|error| AppError::io_at(dir, error))?;
+                restrict_account_dir(dir)?;
+            }
+            Ok(())
         })?;
     }
     Ok(RegisteredCodex {
@@ -2207,6 +2209,26 @@ mod tests {
     }
 
     #[test]
+    fn registration_rejects_the_default_label_before_changing_anything() {
+        let temporary = tempfile::TempDir::new().unwrap();
+        let config_path = temporary.path().join("config.toml");
+        let original = "[anthropic]\ndefault_label = \"  work  \"\n";
+        std::fs::write(&config_path, original).unwrap();
+
+        let Err(error) = register_at(&config_path, "work", None) else {
+            panic!("registration accepted a label that would make config.toml unloadable");
+        };
+        assert!(error.to_string().contains("default_label"), "{error}");
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), original);
+        assert!(!temporary.path().join("accounts/work").exists());
+
+        // Match the case-sensitive comparison used when loading the file.
+        register_at(&config_path, "Work", None).unwrap();
+        let config = Config::load_from(&config_path).unwrap();
+        assert_eq!(config.anthropic.accounts[0].label, "Work");
+    }
+
+    #[test]
     fn codex_registration_uses_a_codex_home_per_account() {
         let temporary = tempfile::TempDir::new().unwrap();
         let config_path = temporary.path().join("config.toml");
@@ -2228,6 +2250,32 @@ mod tests {
         let again = register_codex_at(&config_path, "work", temporary.path()).unwrap();
         assert!(again.already_existed);
         assert_eq!(std::fs::read_to_string(&config_path).unwrap(), written);
+    }
+
+    #[test]
+    fn codex_registration_validates_label_before_creating_directories() {
+        let temporary = tempfile::TempDir::new().unwrap();
+        let config_path = temporary.path().join("config.toml");
+        let keep = temporary.path().join("keep");
+        std::fs::create_dir(&keep).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&keep, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        for bad in ["a/b", "x/../keep"] {
+            assert!(register_codex_at(&config_path, bad, temporary.path()).is_err());
+        }
+        assert!(!config_path.exists());
+        assert!(!temporary.path().join(".codex-a").exists());
+        assert!(!temporary.path().join(".codex-x").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&keep).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o755);
+        }
     }
 
     #[test]

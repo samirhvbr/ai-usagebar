@@ -369,6 +369,9 @@ pub fn compact_cells(snapshot: &VendorSnapshot) -> (String, Vec<(String, PaceSev
             if let Some(w) = &s.weekly {
                 cells.push(pct("7d", w.utilization_pct));
             }
+            if let Some(limit) = &s.individual_limit {
+                cells.push(pct("spend", limit.used_pct));
+            }
             if cells.is_empty() {
                 cells.push(("—".into(), PaceSeverity::Low));
             }
@@ -449,6 +452,19 @@ pub fn compact_cells(snapshot: &VendorSnapshot) -> (String, Vec<(String, PaceSev
             String::new(),
             vec![(usd(s.usd), crate::venice::vendor::severity(s))],
         ),
+        VendorSnapshot::Bf16(s) => {
+            let mut cells = vec![usd_cell(s.available_usd)];
+            if let Some(concurrency) = s.concurrency {
+                cells.push((
+                    format!("conc {}/{}", concurrency.in_use, concurrency.limit),
+                    PaceSeverity::Low,
+                ));
+            }
+            (
+                crate::bf16::vendor::tier_label(s).unwrap_or_default(),
+                cells,
+            )
+        }
         VendorSnapshot::OpenKodo(s) => {
             let cells = [
                 ("5h", s.session.as_ref()),
@@ -755,6 +771,7 @@ pub fn headline_pct(snapshot: &VendorSnapshot) -> Option<i32> {
         VendorSnapshot::Openai(s) => [
             s.session.as_ref().map(|w| w.utilization_pct),
             s.weekly.as_ref().map(|w| w.utilization_pct),
+            s.individual_limit.as_ref().map(|l| l.used_pct),
         ]
         .into_iter()
         .flatten()
@@ -859,6 +876,7 @@ pub fn headline_pct(snapshot: &VendorSnapshot) -> Option<i32> {
         | VendorSnapshot::Lyceum(_)
         | VendorSnapshot::MartLlm(_)
         | VendorSnapshot::Venice(_)
+        | VendorSnapshot::Bf16(_)
         | VendorSnapshot::Fireworks(_)
         | VendorSnapshot::Moonshot(_)
         | VendorSnapshot::Grok(_) => None,
@@ -932,6 +950,7 @@ pub(crate) fn sections_with_metadata_for(
                 VendorSnapshot::ExperientialLabs(s) => explabs_sections(s, now, pace_tolerance),
                 VendorSnapshot::MartLlm(s) => martllm_sections(s),
                 VendorSnapshot::Venice(s) => venice_sections(s),
+                VendorSnapshot::Bf16(s) => bf16_sections(s),
                 VendorSnapshot::OpenKodo(s) => openkodo_sections(s, now, pace_tolerance),
                 VendorSnapshot::Fireworks(s) => fireworks_sections(s),
                 VendorSnapshot::Moonshot(s) => moonshot_sections(s, prefs),
@@ -1238,7 +1257,19 @@ fn openai_sections(
     } else if s.session.is_some() {
         push_unreported_window(&mut v, "Codex weekly");
     }
-    if s.session.is_none() && s.weekly.is_none() {
+    if let Some(limit) = &s.individual_limit {
+        v.push(Section::Spacer);
+        v.push_metric(
+            Section::Metric {
+                label: "Individual limit".into(),
+                pct: limit.used_pct as u16,
+                severity: severity_for(limit.used_pct),
+                value_label: format!("{}%", limit.used_pct),
+                footnote: crate::openai::vendor::spend_detail(limit, now),
+            },
+            limit.resets_at,
+        );
+    } else if s.session.is_none() && s.weekly.is_none() {
         v.push(Section::Spacer);
         v.push(Section::Text {
             label: "".into(),
@@ -1274,12 +1305,15 @@ fn openai_sections(
                 .collect(),
         });
     }
-    if let Some(c) = &s.credits {
+    if let Some(label) = s
+        .credits
+        .as_ref()
+        .and_then(crate::openai::vendor::credit_balance_label)
+    {
         v.push(Section::Spacer);
-        let body = vec![crate::openai::vendor::credit_balance_label(c)];
         v.push(Section::Block {
             label: "Credits".into(),
-            body,
+            body: vec![label],
         });
     }
     if let Some(credits) = &s.reset_credits {
@@ -2221,6 +2255,23 @@ fn venice_sections(s: &crate::usage::VeniceSnapshot) -> SectionBuilder {
         Section::Spacer,
     ]);
     for (label, value) in crate::venice::vendor::balance_rows(s) {
+        sections.push(Section::Text {
+            label: label.into(),
+            value,
+        });
+    }
+    sections
+}
+
+fn bf16_sections(s: &crate::usage::Bf16Snapshot) -> SectionBuilder {
+    let mut sections = SectionBuilder::new(vec![
+        Section::Title {
+            left: crate::vendor::VendorId::Bf16.display_name().into(),
+            right: None,
+        },
+        Section::Spacer,
+    ]);
+    for (label, value) in crate::bf16::vendor::account_rows(s) {
         sections.push(Section::Text {
             label: label.into(),
             value,
@@ -3538,6 +3589,68 @@ mod tests {
     }
 
     #[test]
+    fn bf16_report_shows_balance_tier_and_concurrency_without_inventing_quota() {
+        let reading = VendorSnapshot::Bf16(crate::usage::Bf16Snapshot {
+            available_usd: 42.5,
+            reserved_usd: Some(0.15),
+            tier_id: Some("L1".into()),
+            tier_name: Some("Starter".into()),
+            requests_per_minute: Some(1200),
+            concurrency: Some(crate::usage::Bf16Concurrency {
+                in_use: 3,
+                limit: 20,
+            }),
+        });
+        assert_eq!(headline_pct(&reading), None);
+        assert_eq!(
+            compact_cells(&reading),
+            (
+                "Starter (L1)".into(),
+                vec![
+                    ("$42.50".into(), PaceSeverity::Low),
+                    ("conc 3/20".into(), PaceSeverity::Low),
+                ],
+            )
+        );
+        let rows = sections_with_metadata_for(&ready(reading), now(), 5);
+        assert!(
+            !rows
+                .iter()
+                .any(|row| matches!(row.section, Section::Metric { .. }))
+        );
+        let text_rows: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match &row.section {
+                Section::Text { label, value } => Some((label.as_str(), value.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            text_rows,
+            [
+                ("Available balance", "$42.50"),
+                ("Reserved balance", "$0.15"),
+                ("Tier", "Starter (L1)"),
+                ("Concurrency", "3/20"),
+                ("Rate limit", "1200 RPM"),
+            ]
+        );
+
+        let minimal = VendorSnapshot::Bf16(crate::usage::Bf16Snapshot {
+            available_usd: 4.5,
+            reserved_usd: None,
+            tier_id: None,
+            tier_name: None,
+            requests_per_minute: None,
+            concurrency: None,
+        });
+        assert_eq!(
+            compact_cells(&minimal),
+            (String::new(), vec![("$4.50".into(), PaceSeverity::Low)])
+        );
+    }
+
+    #[test]
     fn openkodo_report_paces_fixed_windows_and_keeps_model_estimates_as_text() {
         let window = |percent| {
             Some(crate::usage::OpenKodoWindow {
@@ -4798,12 +4911,46 @@ mod tests {
     }
 
     #[test]
+    fn openai_spend_with_session() {
+        let response: crate::openai::types::UsageResponse = serde_json::from_str(
+            r#"{
+            "rate_limit":{"primary_window":{"used_percent":12,"limit_window_seconds":18000}},
+            "spend_control":{"individual_limit":{"used_percent":90,"reset_after_seconds":3600}}
+        }"#,
+        )
+        .unwrap();
+        let snap = response.into_snapshot(None).unwrap();
+        assert_eq!(snap.session.as_ref().unwrap().utilization_pct, 12);
+        let wrapped = VendorSnapshot::Openai(snap);
+        assert_eq!(headline_pct(&wrapped), Some(90));
+        let (_, cells) = compact_cells(&wrapped);
+        assert_eq!(cells.len(), 2);
+        assert_eq!(cells[0].0, "5h 12%");
+        assert_eq!(cells[1], ("spend 90%".into(), PaceSeverity::Critical));
+        let sections = sections_for(&ready(wrapped), now(), 5);
+        assert!(sections.iter().any(
+            |s| matches!(s, Section::Metric { label, pct: 90, footnote, .. }
+            if label == "Individual limit" && footnote.contains("10% remaining"))
+        ));
+
+        let spend_only: crate::openai::types::UsageResponse = serde_json::from_str(
+            r#"{"plan_type":"business","spend_control":{"individual_limit":{"used_percent":24,"reset_after_seconds":3600}}}"#,
+        )
+        .unwrap();
+        let spend_wrapped = VendorSnapshot::Openai(spend_only.into_snapshot(None).unwrap());
+        assert_eq!(headline_pct(&spend_wrapped), Some(24));
+        let (_, spend_cells) = compact_cells(&spend_wrapped);
+        assert_eq!(spend_cells, vec![("spend 24%".into(), PaceSeverity::Low)]);
+    }
+
+    #[test]
     fn openai_no_windows_renders_message() {
         let snap = OpenAiSnapshot {
             plan: "ChatGPT Plus".into(),
             session: None,
             weekly: None,
             code_review: None,
+            individual_limit: None,
             additional_limits: Vec::new(),
             unavailable_models: Vec::new(),
             credits: None,
@@ -4872,6 +5019,7 @@ mod tests {
                 window_duration: chrono::Duration::days(7),
             }),
             code_review: None,
+            individual_limit: None,
             additional_limits: Vec::new(),
             unavailable_models: Vec::new(),
             credits: Some(OpenAiCredits {
@@ -4903,6 +5051,7 @@ mod tests {
             session: None,
             weekly: None,
             code_review: None,
+            individual_limit: None,
             additional_limits: Vec::new(),
             unavailable_models: Vec::new(),
             credits: Some(OpenAiCredits {
@@ -4940,6 +5089,7 @@ mod tests {
             session: None,
             weekly: None,
             code_review: None,
+            individual_limit: None,
             additional_limits: Vec::new(),
             unavailable_models: Vec::new(),
             credits: Some(OpenAiCredits {
@@ -4975,6 +5125,7 @@ mod tests {
                 window_duration: chrono::Duration::days(7),
             }),
             code_review: None,
+            individual_limit: None,
             additional_limits: Vec::new(),
             unavailable_models: Vec::new(),
             credits: None,
@@ -5008,6 +5159,7 @@ mod tests {
             }),
             weekly: None,
             code_review: None,
+            individual_limit: None,
             additional_limits: Vec::new(),
             unavailable_models: Vec::new(),
             credits: None,
@@ -5051,6 +5203,7 @@ mod tests {
             session: None,
             weekly: None,
             code_review: None,
+            individual_limit: None,
             additional_limits: Vec::new(),
             unavailable_models: Vec::new(),
             credits: None,
@@ -5118,6 +5271,7 @@ mod tests {
             session: None,
             weekly: None,
             code_review: None,
+            individual_limit: None,
             additional_limits: Vec::new(),
             unavailable_models: Vec::new(),
             credits: None,
@@ -5138,6 +5292,7 @@ mod tests {
             session: None,
             weekly: None,
             code_review: None,
+            individual_limit: None,
             additional_limits: Vec::new(),
             unavailable_models: Vec::new(),
             credits: None,

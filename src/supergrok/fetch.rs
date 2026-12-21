@@ -12,7 +12,7 @@ use crate::error::{AppError, Result};
 use crate::usage::{SuperGrokPeriod, SuperGrokSnapshot};
 
 use super::scope::ScopePaths;
-use super::{acp, direct, resets, scope, types};
+use super::{acp, cli_usage, direct, resets, scope, types};
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(15);
 const CACHE_SCHEMA: u8 = 4;
@@ -37,23 +37,30 @@ pub async fn fetch_snapshot(
     .await
 }
 
-/// Direct HTTPS billing first, the ACP process as fallback.
+/// Direct HTTPS billing first, then the CLI: `grok usage --json`, then the
+/// ACP process.
 ///
 /// Grok Build CLI 1.0.13 removed the `x.ai/billing` ACP extension, so the
-/// documented proxy endpoint is now the primary transport; the ACP path keeps
-/// serving builds where that endpoint is unavailable. When both fail, the
-/// direct error is reported — it reflects the actual login state.
+/// documented proxy endpoint is now the primary transport. Grok Build 2.x
+/// signs in through a unified session the proxy does not accept, and its
+/// `grok usage --json` reads the pool through that sign-in (#735). The ACP
+/// path keeps serving builds where neither is available. When every transport
+/// fails, the direct error is reported — it reflects the actual login state.
 async fn fetch_billing_any(
     grok_binary: &Path,
     scope_paths: &ScopePaths,
 ) -> Result<types::BillingResponse> {
-    let mut response = match direct::fetch_billing(&scope_paths.auth).await {
-        Ok(response) => Ok(response),
-        Err(direct_error) => match acp::fetch_billing(grok_binary).await {
-            Ok(response) => Ok(response),
-            Err(_) => Err(direct_error),
-        },
-    }?;
+    let grok_binary = super::resolve_grok_binary(grok_binary);
+    let direct = direct::fetch_billing(&scope_paths.auth).await;
+    let prefer_cli_error = matches!(direct, Err(AppError::Credentials(_)))
+        && direct::has_unified_session(&scope_paths.auth);
+    let mut response = billing_with_fallbacks(
+        direct,
+        prefer_cli_error,
+        cli_usage::fetch_billing_outcome(&grok_binary),
+        acp::fetch_billing(&grok_binary),
+    )
+    .await?;
     response.reset_credits = resets::fetch(&scope_paths.auth).await.unwrap_or_default();
     if response.subscription_tier_display.is_none()
         && let Ok(Some(display)) = direct::fetch_plan_display(&scope_paths.auth).await
@@ -61,6 +68,38 @@ async fn fetch_billing_any(
         response.subscription_tier_display = Some(display);
     }
     Ok(response)
+}
+
+async fn billing_with_fallbacks(
+    direct: Result<types::BillingResponse>,
+    prefer_cli_error: bool,
+    cli_usage: impl Future<
+        Output = std::result::Result<types::BillingResponse, cli_usage::CliUsageError>,
+    >,
+    acp: impl Future<Output = Result<types::BillingResponse>>,
+) -> Result<types::BillingResponse> {
+    match direct {
+        Ok(response) => Ok(response),
+        // Neither CLI fallback should request billing again while rate-limited:
+        // a retry could extend the limit or hide the 429 from cache backoff.
+        Err(error @ AppError::Http { status: 429, .. }) => Err(error),
+        Err(direct_error) => match cli_usage.await {
+            Ok(response) => Ok(response),
+            Err(cli_usage::CliUsageError::Terminal(cli_error)) => Err(if prefer_cli_error {
+                cli_error
+            } else {
+                direct_error
+            }),
+            Err(cli_usage::CliUsageError::TryAcp(cli_error)) => match acp.await {
+                Ok(response) => Ok(response),
+                Err(_) => Err(if prefer_cli_error {
+                    cli_error
+                } else {
+                    direct_error
+                }),
+            },
+        },
+    }
 }
 
 async fn fetch_snapshot_with<S, F, Fut>(
@@ -703,6 +742,93 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn direct_billing_429_skips_acp_and_arms_backoff() {
+        let (_td, cache) = fixture();
+        let cli_called = AtomicBool::new(false);
+        let acp_called = AtomicBool::new(false);
+        let limited = AppError::Http {
+            status: 429,
+            body: "billing limited".into(),
+        };
+        let result = fetch_snapshot_with(
+            &cache,
+            Duration::ZERO,
+            now(),
+            || Some("scope-a".into()),
+            || {
+                billing_with_fallbacks(
+                    Err(limited),
+                    false,
+                    async {
+                        cli_called.store(true, Ordering::SeqCst);
+                        Ok(weekly_response(42.0))
+                    },
+                    async {
+                        acp_called.store(true, Ordering::SeqCst);
+                        Ok(weekly_response(42.0))
+                    },
+                )
+            },
+        )
+        .await;
+        assert!(!cli_called.load(Ordering::SeqCst));
+        assert!(!acp_called.load(Ordering::SeqCst));
+        assert!(matches!(result, Err(AppError::Http { status: 429, .. })));
+        assert!(cache.backoff_remaining().is_some());
+    }
+
+    #[tokio::test]
+    async fn direct_billing_401_still_tries_acp() {
+        let rejected = AppError::Http {
+            status: 401,
+            body: "unauthorized".into(),
+        };
+        let response = billing_with_fallbacks(
+            Err(rejected),
+            false,
+            async {
+                Err(cli_usage::CliUsageError::TryAcp(AppError::Credentials(
+                    "no usage".into(),
+                )))
+            },
+            async { Ok(weekly_response(42.0)) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.config.unwrap().credit_usage_percent, Some(42.0));
+    }
+
+    #[tokio::test]
+    async fn terminal_cli_failure_skips_acp_and_reports_cli_error_for_unified_session() {
+        let acp_called = AtomicBool::new(false);
+        let error = billing_with_fallbacks(
+            Err(AppError::Credentials(
+                "Grok Build login expired; run `grok login`".into(),
+            )),
+            true,
+            async {
+                Err(cli_usage::CliUsageError::Terminal(AppError::Credentials(
+                    "official Grok Build CLI not found; install it or set [supergrok] grok_binary"
+                        .into(),
+                )))
+            },
+            async {
+                acp_called.store(true, Ordering::SeqCst);
+                Ok(weekly_response(42.0))
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(!acp_called.load(Ordering::SeqCst));
+        assert!(
+            error
+                .to_string()
+                .contains("official Grok Build CLI not found"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
     async fn an_active_backoff_survives_an_ended_period_or_unusable_scope() {
         for scope in [Some("scope-a"), Some("scope-b"), None] {
             let (_td, cache) = fixture();
@@ -826,5 +952,37 @@ mod tests {
         obsolete["schema"] = serde_json::json!(1);
         obsolete["account"] = serde_json::json!("person@example.test");
         assert!(parse_cache(obsolete.to_string().as_bytes(), "scope-a").is_err());
+    }
+
+    /// #735: Grok Build 2.x signs in through a unified `cursor::session` and
+    /// leaves the xAI record to expire. Direct billing refuses that record
+    /// before any request, the stand-in has no ACP extension (2.x has none),
+    /// and `grok usage --json` still reads the pool through the CLI's sign-in.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_unified_sign_in_reads_the_pool_through_grok_usage() {
+        let td = TempDir::new().unwrap();
+        let auth = td.path().join("auth.json");
+        std::fs::write(
+            &auth,
+            r#"{"cursor::session":{"auth_mode":"oidc","key":"cursor-key","expires_at":"2099-01-01T00:00:00Z"},"https://auth.x.ai::client":{"auth_mode":"oidc","key":"xai-key","expires_at":"2020-01-01T00:00:00Z"}}"#,
+        )
+        .unwrap();
+        let grok = td.path().join("grok");
+        crate::test_support::write_script(
+            &grok,
+            "[ \"$1 $2\" = 'usage --json' ] || exit 2\n\
+             printf '%s' '{\"status\":\"ok\",\"plan\":\"Premium\",\"period\":\"weekly\",\"usedPercent\":42.5,\"resetsAt\":\"2026-08-10T00:00:00Z\"}'",
+        );
+        let paths = ScopePaths {
+            auth,
+            config: td.path().join("config.toml"),
+        };
+
+        let response = fetch_billing_any(&grok, &paths).await.unwrap();
+        let snapshot = types::to_snapshot(response, "scope").unwrap();
+        assert_eq!(snapshot.weekly_pct, 43);
+        assert_eq!(snapshot.period, SuperGrokPeriod::Weekly);
+        assert_eq!(snapshot.plan, "Premium");
     }
 }

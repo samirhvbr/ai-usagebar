@@ -1182,7 +1182,7 @@ async fn post_rpc(
     // Cap error bodies too. A local endpoint is still untrusted, and reading a
     // non-2xx response with `text()` would bypass the invariant enforced for
     // successful JSON responses.
-    let bytes = crate::vendor::read_body_capped(resp, crate::vendor::MAX_BODY_BYTES).await?;
+    let bytes = crate::vendor::read_body_preserving_status(resp).await?;
     if !status.is_success() {
         let body = String::from_utf8_lossy(&bytes).into_owned();
         return Err(AppError::Http {
@@ -3723,7 +3723,12 @@ mod tests {
         let err = post_rpc(&reqwest::Client::new(), &server.url(), None, STATUS_RPC)
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("exceeds"), "{err}");
+        match &err {
+            AppError::Http { status: 500, body } => {
+                assert!(!body.contains('x'), "oversized body buffered: {body}");
+            }
+            other => panic!("expected bounded HTTP 500 error, got {other:?}"),
+        }
     }
 
     #[test]

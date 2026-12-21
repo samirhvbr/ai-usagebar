@@ -54,6 +54,7 @@ pub(crate) const VENDOR_SECRET_ENV_VARS: &[&str] = &[
     "DEEPRELAY_API_KEY",
     "MARTLLM_API_KEY",
     "VENICE_API_KEY",
+    "BF16_API_KEY",
     "OPENKODO_API_KEY",
     "EXPLABS_API_KEY",
     "FIREWORKS_API_KEY",
@@ -173,6 +174,22 @@ pub async fn read_body_capped(
     Ok(buf)
 }
 
+/// Keep the HTTP status when an error body cannot be read. In particular,
+/// a 429 must still arm the cache backoff. A successful response needs its
+/// payload, so any read error there is returned unchanged.
+pub(crate) async fn read_body_preserving_status(
+    resp: reqwest::Response,
+) -> crate::error::Result<Vec<u8>> {
+    let status = resp.status();
+    match read_body_capped(resp, MAX_BODY_BYTES).await {
+        Err(_) if !status.is_success() => Err(crate::error::AppError::Http {
+            status: status.as_u16(),
+            body: "Could not read the error response".into(),
+        }),
+        result => result,
+    }
+}
+
 /// Stable enum used by `--vendor` and in config files.
 #[derive(
     Debug, Clone, Copy, ValueEnum, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize,
@@ -224,6 +241,8 @@ pub enum VendorId {
     DeepRelay,
     Mistral,
     Venice,
+    #[value(name = "bf16")]
+    Bf16,
     OpenKodo,
 }
 
@@ -286,6 +305,7 @@ impl VendorId {
             VendorId::ExperientialLabs => "explabs",
             VendorId::MartLlm => "martllm",
             VendorId::Venice => "venice",
+            VendorId::Bf16 => "bf16",
             VendorId::OpenKodo => "openkodo",
             VendorId::Fireworks => "fireworks",
             VendorId::Devin => "devin",
@@ -334,6 +354,7 @@ impl VendorId {
             VendorId::ExperientialLabs => "Experiential Labs",
             VendorId::MartLlm => "MartLLM",
             VendorId::Venice => "Venice",
+            VendorId::Bf16 => "BF16",
             VendorId::OpenKodo => "OpenKodo",
             VendorId::Fireworks => "Fireworks",
             VendorId::Devin => "Devin",
@@ -389,6 +410,7 @@ impl VendorId {
             | VendorId::Droid
             | VendorId::DeepRelay
             | VendorId::Venice
+            | VendorId::Bf16
             | VendorId::OpenKodo => None,
         }
     }
@@ -432,6 +454,7 @@ impl VendorId {
             VendorId::ExperientialLabs => VendorId::ExperientialLabs.short_name(),
             VendorId::MartLlm => VendorId::MartLlm.short_name(),
             VendorId::Venice => VendorId::Venice.short_name(),
+            VendorId::Bf16 => VendorId::Bf16.short_name(),
             VendorId::OpenKodo => VendorId::OpenKodo.short_name(),
             VendorId::Fireworks => VendorId::Fireworks.short_name(),
             VendorId::Devin => VendorId::Devin.short_name(),
@@ -483,6 +506,7 @@ impl VendorId {
             VendorId::ExperientialLabs => "xpl",
             VendorId::MartLlm => "ull",
             VendorId::Venice => "ven",
+            VendorId::Bf16 => "bfa",
             VendorId::OpenKodo => "okd",
             VendorId::Fireworks => "fwk",
             VendorId::Devin => "dvn",
@@ -535,6 +559,7 @@ impl VendorId {
             VendorId::ExperientialLabs => "explabs",
             VendorId::MartLlm => "martllm",
             VendorId::Venice => "venice",
+            VendorId::Bf16 => "bf16",
             VendorId::OpenKodo => "openkodo",
             VendorId::Fireworks => "fireworks",
             VendorId::Devin => "devin",
@@ -581,6 +606,7 @@ impl VendorId {
             | VendorId::DeepRelay
             | VendorId::Mistral
             | VendorId::Venice
+            | VendorId::Bf16
             | VendorId::OpenKodo => AuthKind::ApiKey,
             // No credential of their own: another local product's session is
             // the login. Antigravity has no credential file at all (the binary
@@ -629,6 +655,7 @@ impl VendorId {
             VendorId::ExperientialLabs => "EXPLABS_API_KEY",
             VendorId::MartLlm => "MARTLLM_API_KEY",
             VendorId::Venice => "VENICE_API_KEY",
+            VendorId::Bf16 => "BF16_API_KEY",
             VendorId::OpenKodo => "OPENKODO_API_KEY",
             VendorId::Fireworks => "FIREWORKS_API_KEY",
             VendorId::DeepRelay => "DEEPRELAY_API_KEY",
@@ -715,6 +742,7 @@ impl VendorId {
             | VendorId::DeepRelay
             | VendorId::Mistral
             | VendorId::Venice
+            | VendorId::Bf16
             | VendorId::OpenKodo => "Add an API key in Settings, then Refresh.",
         }
     }
@@ -762,13 +790,14 @@ impl VendorId {
             | VendorId::DeepRelay
             | VendorId::Mistral
             | VendorId::Venice
+            | VendorId::Bf16
             | VendorId::OpenKodo => "",
         }
     }
 
     /// Whether first-run detection may enable this provider from local
-    /// credentials. Devin, Muse Code, Droid, Mistral, Fireworks, Venice and OpenKodo
-    /// stay opt-in even when a credential is findable.
+    /// credentials. Devin, Muse Code, Droid, Mistral, Fireworks, Venice, BF16,
+    /// and OpenKodo stay opt-in even when a credential is findable.
     pub const fn auto_detectable(self) -> bool {
         !matches!(
             self,
@@ -778,6 +807,7 @@ impl VendorId {
                 | VendorId::Mistral
                 | VendorId::Fireworks
                 | VendorId::Venice
+                | VendorId::Bf16
                 | VendorId::OpenKodo
         )
     }
@@ -822,6 +852,7 @@ impl VendorId {
             VendorId::DeepRelay,
             VendorId::Mistral,
             VendorId::Venice,
+            VendorId::Bf16,
             VendorId::OpenKodo,
         ]
     }
@@ -1014,27 +1045,22 @@ mod tests {
 
     #[test]
     fn vendor_secret_env_vars_cover_config_defaults() {
-        let configured_defaults = [
-            "ZAI_API_KEY",
-            "OPENROUTER_API_KEY",
+        for vendor in VendorId::all() {
+            let env_name = vendor.api_key_env();
+            if !env_name.is_empty() {
+                assert!(
+                    VENDOR_SECRET_ENV_VARS.contains(&env_name),
+                    "missing {env_name} for {}",
+                    vendor.slug()
+                );
+            }
+        }
+        for extra in [
             "OPENROUTER_MANAGEMENT_API_KEY",
-            "DEEPSEEK_API_KEY",
-            "DEEPINFRA_API_KEY",
-            "KIMI_API_KEY",
-            "KILO_API_KEY",
-            "NOVITA_API_KEY",
-            "SYNTHETIC_API_KEY",
-            "MINIMAX_API_KEY",
-            "MOONSHOT_API_KEY",
-            "XAI_MANAGEMENT_KEY",
-            "ANTHROPIC_ADMIN_KEY",
-            "GITHUB_COPILOT_TOKEN",
-            "ORCAROUTER_API_KEY",
-            "LYCEUM_API_KEY",
-            "MISTRAL_API_KEY",
-        ];
-        for name in configured_defaults {
-            assert!(VENDOR_SECRET_ENV_VARS.contains(&name), "missing {name}");
+            "GROK_API_KEY",
+            "XAI_API_KEY",
+        ] {
+            assert!(VENDOR_SECRET_ENV_VARS.contains(&extra), "missing {extra}");
         }
     }
 
@@ -1158,6 +1184,42 @@ mod tests {
         assert!(response.content_length().is_none());
         let error = read_body_capped(response, 1024).await.unwrap_err();
         assert!(error.to_string().contains("exceeds"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn read_body_preserving_status_keeps_error_codes_and_rejects_oversized_200() {
+        let mut server = mockito::Server::new_async().await;
+        server
+            .mock("GET", "/rate-limited")
+            .with_status(429)
+            .with_body(vec![b'x'; MAX_BODY_BYTES + 1])
+            .create_async()
+            .await;
+        server
+            .mock("GET", "/ok-oversized")
+            .with_status(200)
+            .with_body(vec![b'x'; MAX_BODY_BYTES + 1])
+            .create_async()
+            .await;
+
+        let client = reqwest::Client::new();
+        let resp_429 = client
+            .get(format!("{}/rate-limited", server.url()))
+            .send()
+            .await
+            .unwrap();
+        match read_body_preserving_status(resp_429).await.unwrap_err() {
+            crate::error::AppError::Http { status, .. } => assert_eq!(status, 429),
+            other => panic!("expected AppError::Http(429), got {other:?}"),
+        }
+
+        let resp_200 = client
+            .get(format!("{}/ok-oversized", server.url()))
+            .send()
+            .await
+            .unwrap();
+        let err_200 = read_body_preserving_status(resp_200).await.unwrap_err();
+        assert!(err_200.to_string().contains("exceeds"), "{err_200}");
     }
 
     #[tokio::test]
