@@ -69,6 +69,7 @@ function normalizeSection(raw) {
       headline: headline,
       severity: severity,
       reset_at: cleanText(raw.reset_at, 80),
+      runs_out_at: cleanText(raw.runs_out_at, 80),
       window_secs: windowSecs,
       group: cleanText(raw.group, 80),
       regen: cleanText(raw.regen, 40),
@@ -206,10 +207,52 @@ function selectedIndex(entries, selectedId) {
   return list.length > 0 ? 0 : -1
 }
 
+function cleanEntryId(value) {
+  return cleanText(value, 180)
+    .replace(/[\n\u2028\u2029]/g, " ")
+    .trim()
+}
+
+function selectionStatePath(xdgCacheHome, homeDir) {
+  var cacheRoot = cleanEntryId(xdgCacheHome).replace(/\/+$/, "")
+  if (cacheRoot.indexOf("/") === 0 && cacheRoot !== "")
+    return cacheRoot + "/ai-usagebar/omarchy-state.json"
+  var home = cleanEntryId(homeDir).replace(/\/+$/, "")
+  if (home.indexOf("/") === 0 && home !== "")
+    return home + "/.cache/ai-usagebar/omarchy-state.json"
+  return ""
+}
+
+function parseSelectionState(raw) {
+  if (typeof raw !== "string") return ""
+  var trimmed = raw.trim()
+  if (trimmed === "" || trimmed.length > 4096) return ""
+  try {
+    var parsed = JSON.parse(trimmed)
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return ""
+    if (typeof parsed.lastSelectedEntryId !== "string") return ""
+    return cleanEntryId(parsed.lastSelectedEntryId)
+  } catch (e) {
+    return ""
+  }
+}
+
+function serializeSelectionState(entryId) {
+  var selected = cleanEntryId(entryId)
+  if (selected === "") return ""
+  return JSON.stringify({ lastSelectedEntryId: selected }) + "\n"
+}
+
+function resolveRememberedEntryId(stateEntryId, legacySettingEntryId) {
+  var fromState = cleanEntryId(stateEntryId)
+  if (fromState !== "") return fromState
+  return cleanEntryId(legacySettingEntryId)
+}
+
 function preferredEntryId(entries, primaryProvider, rememberedEntryId) {
   var list = Array.isArray(entries) ? entries : []
   if (list.length === 0) return ""
-  var remembered = cleanText(rememberedEntryId, 180).trim()
+  var remembered = cleanEntryId(rememberedEntryId)
   if (remembered !== "") {
     var matches = entriesMatchingId(list, remembered)
     if (matches.length > 0) return matches[0].id
@@ -227,22 +270,18 @@ function settingsWithOverrides(settings, moduleName, overrides) {
   var current = settings && typeof settings === "object" && !Array.isArray(settings)
     ? settings : {}
   for (var key in current) {
-    if (key === "id" || key === "__proto__" || key === "constructor" || key === "prototype")
+    if (key === "id" || key === "lastSelectedEntryId" || key === "__proto__"
+        || key === "constructor" || key === "prototype")
       continue
     next[key] = current[key]
   }
   for (var overrideKey in overrides) {
-    if (overrideKey === "id" || overrideKey === "__proto__" || overrideKey === "constructor"
+    if (overrideKey === "id" || overrideKey === "lastSelectedEntryId"
+        || overrideKey === "__proto__" || overrideKey === "constructor"
         || overrideKey === "prototype") continue
     next[overrideKey] = overrides[overrideKey]
   }
   return next
-}
-
-function settingsWithSelectedEntry(settings, moduleName, entryId) {
-  var selected = cleanText(entryId, 180).trim()
-  if (selected === "") return null
-  return settingsWithOverrides(settings, moduleName, { lastSelectedEntryId: selected })
 }
 
 function booleanSetting(value, fallback) {
@@ -331,6 +370,56 @@ function paceMarkerPercent(row, nowMs, showAs) {
   var windowMs = windowSecs * 1000
   var elapsed = Math.max(0, Math.min(100, (windowMs - (resetMs - now)) * 100 / windowMs))
   return metricShowAs(row, showAs) === "left" ? 100 - elapsed : elapsed
+}
+
+var PROJECTION_MIN_WINDOW_DIVISOR = 15
+
+/**
+ * Straight-line pace projection mirroring Codenotch's `UsageProjection` and
+ * Rust's `pacing::project`: where a timed window ends up if consumption keeps
+ * moving at the average rate since the window opened.
+ *
+ * Returns null during the first fifteenth of a window, once exhausted
+ * (>= 100%), when nothing has been used yet (0%), for refill budgets, grouped
+ * sub-rows, or windows without a known duration and future reset.
+ *
+ * @param {Object} row Metric row from the report.
+ * @param {number} nowMs Current time in epoch milliseconds.
+ * @returns {{fractionAtReset: number, projectedPercent: number, limitReachedAtMs: number|null, runsOut: boolean}|null}
+ */
+function usageProjection(row, nowMs) {
+  if (!row || row.type !== "metric" || cleanText(row.group, 80) !== "" || cleanText(row.regen, 40) !== "" || row.headline === "value")
+    return null
+  var used = row.percent_precise !== null && row.percent_precise !== undefined
+    && isFinite(Number(row.percent_precise))
+    ? Number(row.percent_precise)
+    : Number(row.percent)
+  if (!isFinite(used) || used <= 0 || used >= 100) return null
+  var windowSecs = Number(row.window_secs)
+  if (!isFinite(windowSecs) || windowSecs <= 0) return null
+  var resetMs = new Date(String(row.reset_at || "")).getTime()
+  var now = Number(nowMs)
+  if (!isFinite(resetMs) || !isFinite(now) || resetMs <= now) return null
+  var windowMs = windowSecs * 1000
+  var remainingMs = resetMs - now
+  var elapsedMs = windowMs - Math.min(remainingMs, windowMs)
+  if (elapsedMs * PROJECTION_MIN_WINDOW_DIVISOR < windowMs) return null
+
+  var usedFraction = used / 100
+  var ratePerMs = usedFraction / elapsedMs
+  var fractionAtReset = usedFraction + ratePerMs * remainingMs
+  var limitReachedAtMs = null
+  if (fractionAtReset > 1 && ratePerMs > 0) {
+    var candidate = Math.round(now + (1 - usedFraction) / ratePerMs)
+    if (isFinite(candidate) && candidate > now && candidate < resetMs)
+      limitReachedAtMs = candidate
+  }
+  return {
+    fractionAtReset: fractionAtReset,
+    projectedPercent: Math.min(999, Math.round(fractionAtReset * 100)),
+    limitReachedAtMs: limitReachedAtMs,
+    runsOut: limitReachedAtMs !== null
+  }
 }
 
 // Prints a shown percentage with at most one decimal ("70.5%", "70%") so a

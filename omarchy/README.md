@@ -50,9 +50,11 @@ omarchy plugin remove akitaonrails.ai-usagebar
   closes it).
   While the panel is open the chips it is not showing dim to 45%, so the bar
   says which entry the panel belongs to.
-  The exact provider or named account is saved
-  in the widget's inline `shell.json` settings and restored after shell reloads
-  and sleep/unlock cycles. Right-click is not the settings shortcut.
+  The exact provider or named account is saved in
+  `~/.cache/ai-usagebar/omarchy-state.json` (under `$XDG_CACHE_HOME` when set),
+  keeping `~/.config/omarchy/shell.json` clean for user settings, and restored
+  after shell reloads and sleep/unlock cycles. Right-click is not the settings
+  shortcut.
 - Panel: click the gear or press `s` to open the native QML settings page.
   Its **Show usage value in the top bar** toggle switches between the normal
   icon-and-value label and a compact icon-only label without hiding panel or
@@ -181,6 +183,11 @@ omarchy bar set akitaonrails.ai-usagebar brandColors true --json
 # left reading, the share that should still remain). The default is true.
 omarchy bar set akitaonrails.ai-usagebar paceMarker false --json
 
+# Predict when a usage window will run out at the current straight-line pace,
+# or where it is on pace to finish at reset (hidden during the first fifteenth
+# of a window). The default is true.
+omarchy bar set akitaonrails.ai-usagebar paceProjection false --json
+
 # Which quota window the top bar shows: auto (highest, the historical
 # default), session (5-hour), weekly (7-day), or monthly. The default is auto.
 omarchy bar set akitaonrails.ai-usagebar barWindow session
@@ -227,7 +234,8 @@ If the exact spelling is absent, matching ignores case. A base ID such as
 also recolors the panel meters and tooltip; `brandColors` (off by default)
 tints each provider logo with its brand color, softened toward the foreground,
 and a usage warning color still wins; `paceMarker` only adds or removes
-the tick on the panel meters; `barWindow`
+the tick on the panel meters; `paceProjection` adds or removes the straight-line
+run-out forecast under each timed meter; `barWindow`
 changes the top-bar value and its tooltip/hero echo; none hide report
 details or change provider fetching. Cursor is the exception to the window
 pin: its two included pools are model categories, so the chip shows Cursor

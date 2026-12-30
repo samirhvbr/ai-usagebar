@@ -1007,12 +1007,13 @@ function paceMinElapsedMs(windowSecs) {
 }
 
 // Milliseconds until pace() has a projection for this row, or 0 when it has
-// one already or never will (no window, no reset, nothing spent). The meter
-// shows "Estimating…" meanwhile instead of an empty note.
+// one already or never will (no window, no reset, nothing spent, or already
+// spent). The meter shows "Estimating…" meanwhile instead of an empty note.
 export function paceWarmupMs(row, nowMs) {
   if (!row || typeof row !== "object") return 0;
   const window = windowSeconds(row.window);
-  if (window === 0 || !(finiteNumber(row.usedPercent) > 0)) return 0;
+  const used = finiteNumber(row.usedPercent);
+  if (window === 0 || used <= 0 || used >= 100) return 0;
   const now = Number(nowMs) || 0;
   const resetMs = Date.parse(String(row.resetAt || ""));
   if (Number.isNaN(resetMs) || resetMs <= now) return 0;
@@ -1372,8 +1373,8 @@ export function stripCommand(layout, cards) {
   const stars = {};
   if (visible.length) {
     for (const card of visible) {
-      const wanted = Array.isArray(source[card.id]) ? source[card.id] : [];
-      if (!wanted.length) continue;
+      if (!Array.isArray(source[card.id])) continue;
+      const wanted = source[card.id];
       const keys = [];
       for (const row of card.rows || []) {
         const key = rowKey(row);
@@ -1382,7 +1383,9 @@ export function stripCommand(layout, cards) {
       for (const key of wanted) {
         if (keys.indexOf(key) < 0) keys.push(key);
       }
-      if (keys.length) stars[card.id] = keys.slice(0, MAX_STARS_PER_PROVIDER);
+      // Keep an explicit empty list as a tombstone so the host does not treat
+      // an all-unstarred layout as first-launch defaults (src/tray/strip.rs).
+      stars[card.id] = keys.slice(0, MAX_STARS_PER_PROVIDER);
     }
   } else {
     for (const id of Object.keys(source)) stars[id] = source[id];

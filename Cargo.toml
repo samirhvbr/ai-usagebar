@@ -1,6 +1,6 @@
 [package]
 name = "ai-usagebar"
-version = "1.62.0"
+version = "1.64.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"
@@ -190,6 +190,12 @@ windows-sys = { version = "0.101.0", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# Quota toasts are a WinRT API, which windows-sys does not cover. Same 0.62
+# line tao/wry already lock, so no second copy in the graph.
+windows = { version = "0.62", features = [
+    "Data_Xml_Dom",
+    "UI_Notifications",
+] }
 # Tray popover host: NotifyIcon + WebView2. Linux/macOS never compile these so
 # the AUR source build does not pull GTK/WebKit.
 tao = "0.37"
@@ -200,7 +206,7 @@ tray-icon = "0.26.1"
 global-hotkey = "0.11"
 
 [dev-dependencies]
-mockito = "1"
+mockito = { version = "1.7", default-features = false, features = ["color"] }
 insta = { version = "1", features = ["json"] }
 pretty_assertions = "1"
 tempfile = "3"
