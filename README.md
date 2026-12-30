@@ -33,10 +33,9 @@ codebase.
   Waybar setups.
 - Quota-threshold desktop notifications are on by default: a window crossing
   97% (configurable in `[notifications]` or macOS Preferences) raises one
-  system alert per crossing on Linux and macOS. At 100% the limit is critical,
-  and banked Codex/SuperGrok
-  reset credits warn 48h before expiring. Set `enabled = false` under
-  `[notifications]` to turn them off — see the
+  system alert per crossing on Linux, macOS and Windows. At 100% the limit is
+  critical, and banked Codex/SuperGrok reset credits warn 48h before expiring.
+  Set `enabled = false` under `[notifications]` to turn them off — see the
   [configuration reference](docs/configuration.md#notifications).
 - Network failures keep the previous data visible; HTTP errors appear in the
   tooltip.
@@ -897,8 +896,11 @@ figure ranks it below the shared windows.
 For a fresh, active fixed quota with an exact duration and reset time, the
 report includes `elapsed_percent` and, after at least 10% of the window has
 elapsed and usage is non-zero, `projected_percent`: what the final percentage
-would be at the current pace, capped at 999. An unknown duration or a refill
-budget does not get a projection.
+would be at the current pace, capped at 999. After at least one fifteenth of
+the window has elapsed with non-zero usage below 100%, the report also emits
+`runs_out_at` (an RFC 3339 UTC timestamp) when straight-line burn is on pace to
+reach 100% strictly before `reset_at`; it is omitted when usage will last until
+reset. An unknown duration or a refill budget does not get a projection.
 
 `ai-usagebar usage --json --trend` also records fresh quota samples in the local
 cache. After three samples, `spark` is a Unicode sparkline and `spark_points`

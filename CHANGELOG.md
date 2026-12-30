@@ -28,6 +28,121 @@
   unrelated package-version bumps in this fork; imported released sections
   and version rollback remain protected.
 
+## [1.64.0] — 2026-12-27
+
+### Added
+
+- **Straight-line pace projection (`runs_out_at`) and Omarchy pace forecast.**
+  `pacing::project` computes a straight-line projection across any timed quota
+  window after the first fifteenth has elapsed, emitting an optional
+  `runs_out_at` UTC timestamp in `usage --json` when usage is on pace to hit
+  100% before reset. The Omarchy Quattro plugin now displays the live forecast
+  beneath each timed meter (`On pace to run out in …` when running out early,
+  or `On pace for … at reset`), elevates low- and mid-band color-coded meters
+  when projected to run out, and adds a **Show pace forecast**
+  (`paceProjection`, default `true`) toggle under Settings → Display in all 5
+  supported locales (#828).
+
+### Fixed
+
+- **Tray self-update: roll back and stay running if the updated executable fails to start.**
+  When relaunching the newly swapped tray fails (for example under Windows
+  Smart App Control or antivirus blocks), the tray now restores the `.old`
+  binaries, removes any newly added files, stays running instead of exiting
+  silently, and surfaces the error in the update banner with **Try Again**
+  (#822).
+- **Antigravity: include elapsed and point pacing in panel and report details.**
+  `antigravity_sections` now enables pacing on active timed windows (matching
+  Claude, Codex, Grok Bot, and other timed providers) while leaving unstarted
+  windows without a reset unchanged (#828).
+- **macOS: a named Claude account pointing at `~/.claude/.credentials.json` reads the live default Keychain item.**
+  Hand-configured accounts using the default Claude config directory without a
+  `CLAUDE_CONFIG_DIR`-scoped Keychain item now route through the unhashed
+  default Keychain entry when active instead of getting stuck on a stale shadow
+  file, while explicit per-account identity markers still take precedence over
+  config order (#830).
+- **Custom providers: a metric with `resets_at` now shows when it resets.** The
+  TUI, plain `ai-usagebar usage` and the Linux Mint tray printed only the
+  amounts, such as `997 of 1000`. They now print
+  `Resets in 1d 5h · 997 of 1000`, like the built-in providers (#823).
+- **`account add <label> --codex` refuses to open an isolated login while that account is active.**
+  Re-running `ai-usagebar account add <label> --codex` for the account currently
+  in `~/.codex/auth.json` now exits with an error instead of spawning
+  `CODEX_HOME=~/.codex-<label> codex login` and creating a second live copy of
+  its rotating credential, matching Claude's `account add` guard (#824, #825).
+- **macOS: `ai-usagebar vendors` and the tray provider catalog detect Keychain-only `cursor-agent` logins.**
+  `catalog::statuses` now checks for `cursor-agent`'s macOS login Keychain item
+  (attribute-only, without decrypting the secret) when neither Cursor IDE's
+  `state.vscdb` nor `~/.cursor/auth.json` exists and `[cursor] agent_auth_path`
+  is unset, so headless `cursor-agent` logins report `configured: true`
+  (#826, #827).
+- Unstarring the last metric in the tray popover no longer restores the default
+  menu-bar bars and tray tooltip metrics; explicit empty star lists are now sent
+  to the host instead of an empty map (#831, #832).
+- An exhausted quota row (100% used) in the tray popover no longer shows
+  `Estimating…` during the pace warm-up window when Always show pace is
+  enabled (#833, #834).
+
+## [1.63.0] — 2026-12-25
+
+### Added
+
+- **Quota notifications on Windows.** `[notifications]` was on by default there,
+  but nothing was ever shown. A window crossing the threshold, or a banked reset
+  credit about to expire, now raises a native toast from the tray, the TUI and
+  `usage`, with the same threshold and re-arming as Linux and macOS (#814).
+
+### Fixed
+
+- **Windows: the tray popover is no longer blank when WebView2 rejects a hidden parent window.**
+  On Windows 11 builds where WebView2 fails `attach_ipc_handler` (`0x80070578`)
+  against an unmapped parent `HWND`, startup now initializes WebView2 while the
+  popover window is DWM-cloaked and shown without activation (`SW_SHOWNOACTIVATE`,
+  `with_focused(false)`), logs any startup failure instead of dropping it,
+  retries once on first open if startup still failed, and refuses to open an
+  empty border window when no WebView is available across all tray hosts (#819).
+
+- **Omarchy: active provider selection no longer rewrites `shell.json`.**
+  Switching providers or clicking chips in the Omarchy widget now persists the
+  remembered selection in `~/.cache/ai-usagebar/omarchy-state.json` (under
+  `$XDG_CACHE_HOME` when set) instead of `~/.config/omarchy/shell.json`.
+  Existing installs still fall back to any `lastSelectedEntryId` already in
+  `shell.json` until a selection or widget setting is saved (#818).
+
+- **Antigravity widget and TUI fallback to a single live `agy` status-line snapshot.**
+  When the local loopback RPC and `agy` quota fallback fail without an HTTP
+  `401`/`403` auth rejection (for example, when `agy` requires an unpublished
+  CSRF token and `[antigravity] oauth_fallback` is disabled), the widget
+  (`ai-usagebar --vendor antigravity`) and `ai-usagebar-tui` now fall back to a
+  single visible active status-line session from
+  `antigravity::statusline::active_accounts()`, marking it stale past
+  `STALE_AFTER`. Ambiguous multi-account sessions and auth rejections keep their
+  existing behavior.
+
+- **macOS: the menu bar icon no longer goes missing after a login.** With
+  Launch at Login on, the tray's own updater started the new version outside
+  its launchd job. After a WindowServer crash that copy kept running without an
+  icon and kept the single-instance lock, so the tray launchd started at the
+  next login quit at once, until the old process was killed by hand. The
+  updater now has launchd restart the job.
+
+- An Anthropic token refresh no longer deletes the fields the CLI keeps inside
+  `claudeAiOauth` beyond the ones ai-usagebar reads, such as
+  `refreshTokenExpiresAt`, from the credentials file or the macOS Keychain item
+  (#810).
+
+- `ai-usagebar vendors --json` and the tray provider catalog now resolve the
+  Grok Build 2.x `~/.local/bin/grok` symlink fallback when checking whether
+  SuperGrok is configured.
+
+- The Linux Mint tray no longer gives up on `usage --json` after 15 seconds,
+  which failed the refresh with several providers or one slow one. It now waits
+  60 seconds, like the GNOME extension (#812).
+
+- `ai-usagebar detect` and tray startup detection now recognize Grok Build 2.x
+  unified-only sign-ins (`cursor::session`) when a trusted `grok` binary is
+  present, including `~/.local/bin/grok` linked into `$GROK_HOME` or `~/.grok`.
+
 ## [1.62.0] — 2026-12-20
 
 ### Added
@@ -6380,7 +6495,9 @@ vendors. Highlights:
 - Live API smoke test suite (`make smoke`) that exercises the real
   undocumented endpoints to detect schema drift before users do.
 
-[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.62.0...HEAD
+[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.64.0...HEAD
+[1.64.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.63.0...v1.64.0
+[1.63.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.62.0...v1.63.0
 [1.62.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.61.0...v1.62.0
 [1.61.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.60.0...v1.61.0
 [1.60.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.59.0...v1.60.0

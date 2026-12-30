@@ -1,7 +1,7 @@
 # Version — samirhvbr fork of ai-usagebar
 
-**Current version:** `0.8.10`
-**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `73882ed2` (`v1.62.0`) — 89 commits of ours past it
+**Current version:** `0.8.11`
+**Upstream:** [akitaonrails/ai-usagebar](https://github.com/akitaonrails/ai-usagebar) @ `a1c49919` (`v1.64.0`) — 90 commits of ours past it
 
 The **first semver in this file is ours**, and that is not cosmetic: everything
 that reads a version here takes the first one it finds. Pointing that at the
@@ -29,6 +29,18 @@ Where this fork's CI runs: [`docs/ci.md`](docs/ci.md).
 
 Newest first. Each `##` heading is literally the commit subject. The upstream's
 own changelog, where it has one, is left alone: it is their record, not ours.
+
+## 0.8.11 - sync upstream v1.64.0 and preserve ShvIA and macOS integrations
+
+Integrates upstream v1.64.0 (`a1c4991931339b94476fc14612e393405e0d6d54`),
+which also carries v1.63.0. On macOS, a named Claude account that points at
+the default credentials file reads the live Keychain item, a token refresh
+keeps the extra fields the CLI stores, and Keychain-only `cursor-agent`
+logins are detected. JSON reports add `runs_out_at` for windows on pace to
+run out before they reset.
+
+Retains ShvIA, the native macOS key editor, the medium WidgetKit extension,
+and the fork's GNOME controls.
 
 ## 0.8.10 - sync upstream v1.62.0 and preserve ShvIA and macOS integrations
 

@@ -469,7 +469,9 @@ async fn orcarouter_output(cli: &Cli, config: &Config) -> Result<WaybarOutput> {
 
 /// Antigravity authenticates through whichever local product is running (the
 /// 2.0 app, the `agy` CLI, or the IDE) — there is no API key to resolve. With
-/// none running, the CLI can provide quota. Direct Google OAuth is opt-in.
+/// none running, the CLI can provide quota. When those paths fail without an
+/// auth rejection, a single live `agy` status-line snapshot can supply the
+/// widget. Direct Google OAuth is opt-in.
 async fn antigravity_output(cli: &Cli, config: &Config) -> Result<WaybarOutput> {
     let client = http_client()?;
     let cache = vendor_cache(cli, "antigravity")?;
@@ -477,6 +479,7 @@ async fn antigravity_output(cli: &Cli, config: &Config) -> Result<WaybarOutput> 
         config.antigravity.oauth_client_id.as_deref(),
         config.antigravity.oauth_client_secret.as_deref(),
     );
+    let now = chrono::Utc::now();
     let outcome = match antigravity::fetch::fetch_snapshot_with_policy(
         &client,
         &cache,
@@ -490,7 +493,13 @@ async fn antigravity_output(cli: &Cli, config: &Config) -> Result<WaybarOutput> 
     {
         Ok(o) => o,
         Err(e) if e.is_transient() => return Ok(WaybarOutput::loading(cli.icon.as_deref())),
-        Err(e) => return Err(e),
+        Err(e) => {
+            let accounts = antigravity::statusline::active_accounts().unwrap_or_default();
+            match antigravity::fetch::statusline_fallback_outcome(&e, &accounts, &config.ui, now) {
+                Some(o) => o,
+                None => return Err(e),
+            }
+        }
     };
 
     let theme = theme_from_cli(cli);
@@ -502,7 +511,7 @@ async fn antigravity_output(cli: &Cli, config: &Config) -> Result<WaybarOutput> 
         &snap,
         &theme,
         &opts,
-        chrono::Utc::now(),
+        now,
     ))
 }
 
@@ -2253,5 +2262,137 @@ mod tests {
         assert!(!out.text.contains(key), "{}", out.text);
         assert!(!out.tooltip.contains(key), "{}", out.tooltip);
         assert!(out.tooltip.contains("[key]"), "{}", out.tooltip);
+    }
+
+    fn statusline_account(
+        suffix: &str,
+        updated_at: chrono::DateTime<Utc>,
+    ) -> antigravity::statusline::AccountSession {
+        antigravity::statusline::AccountSession {
+            id_suffix: suffix.into(),
+            masked_email: format!("{suffix}@example.com"),
+            snapshot: crate::usage::AntigravitySnapshot {
+                plan: "Antigravity Starter Quota".into(),
+                account: suffix.into(),
+                source: crate::usage::AntigravitySource::Statusline,
+                session: None,
+                weekly: Some(crate::usage::UsageWindow {
+                    utilization_pct: 14,
+                    resets_at: None,
+                    window_duration: chrono::Duration::days(7),
+                }),
+                third_party_session: None,
+                third_party_weekly: None,
+                model_pools: Vec::new(),
+            },
+            updated_at,
+        }
+    }
+
+    #[test]
+    fn antigravity_statusline_fallback_uses_single_fresh_or_stale_session() {
+        let now = Utc::now();
+        let ui = crate::config::UiConfig::default();
+        let csrf_err = AppError::Credentials("CSRF token unavailable".into());
+
+        let fresh = statusline_account("acc1", now);
+        let outcome = antigravity::fetch::statusline_fallback_outcome(
+            &csrf_err,
+            std::slice::from_ref(&fresh),
+            &ui,
+            now,
+        )
+        .unwrap();
+        assert!(!outcome.stale);
+        assert!(!outcome.off_the_wire());
+        assert_eq!(outcome.snapshot.plan, "Antigravity Starter Quota");
+        assert_eq!(
+            outcome.snapshot.weekly.as_ref().unwrap().utilization_pct,
+            14
+        );
+        assert!(outcome.cache_age.is_some());
+
+        let stale = statusline_account(
+            "acc1",
+            now - antigravity::statusline::STALE_AFTER - chrono::Duration::seconds(1),
+        );
+        let outcome = antigravity::fetch::statusline_fallback_outcome(
+            &csrf_err,
+            std::slice::from_ref(&stale),
+            &ui,
+            now,
+        )
+        .unwrap();
+        assert!(outcome.stale);
+    }
+
+    #[test]
+    fn antigravity_statusline_fallback_skips_ambiguous_hidden_or_auth_errors() {
+        let now = Utc::now();
+        let ui = crate::config::UiConfig::default();
+        let csrf_err = AppError::Credentials("CSRF token unavailable".into());
+        let switched_err = AppError::Credentials(
+            "Antigravity's sign-in changed while reading quota; refresh to read the current account"
+                .into(),
+        );
+        let auth_err = AppError::Http {
+            status: 401,
+            body: "unauthorized".into(),
+        };
+        let one = statusline_account("acc1", now);
+        let two = statusline_account("acc2", now);
+
+        assert!(
+            antigravity::fetch::statusline_fallback_outcome(&csrf_err, &[], &ui, now).is_none()
+        );
+        assert!(
+            antigravity::fetch::statusline_fallback_outcome(
+                &csrf_err,
+                &[one.clone(), two.clone()],
+                &ui,
+                now,
+            )
+            .is_none()
+        );
+        assert!(
+            antigravity::fetch::statusline_fallback_outcome(
+                &auth_err,
+                std::slice::from_ref(&one),
+                &ui,
+                now
+            )
+            .is_none()
+        );
+        assert!(
+            antigravity::fetch::statusline_fallback_outcome(
+                &switched_err,
+                std::slice::from_ref(&one),
+                &ui,
+                now,
+            )
+            .is_none()
+        );
+
+        let hidden_second = crate::config::UiConfig {
+            hidden_accounts: vec!["antigravity@acc2".into()],
+            ..Default::default()
+        };
+        let picked = antigravity::fetch::statusline_fallback_outcome(
+            &csrf_err,
+            &[one.clone(), two],
+            &hidden_second,
+            now,
+        )
+        .unwrap();
+        assert_eq!(picked.snapshot.account, "acc1");
+
+        let hidden_only = crate::config::UiConfig {
+            hidden_accounts: vec!["antigravity@acc1".into()],
+            ..Default::default()
+        };
+        assert!(
+            antigravity::fetch::statusline_fallback_outcome(&csrf_err, &[one], &hidden_only, now)
+                .is_none()
+        );
     }
 }

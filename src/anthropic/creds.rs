@@ -34,9 +34,17 @@ pub struct OauthCreds {
     /// so we accept both.
     #[serde(rename = "expiresAt", deserialize_with = "de_ms_epoch")]
     pub expires_at_ms: i64,
-    #[serde(rename = "subscriptionType", default)]
+    #[serde(
+        rename = "subscriptionType",
+        default,
+        skip_serializing_if = "String::is_empty"
+    )]
     pub subscription_type: String,
-    #[serde(rename = "rateLimitTier", default)]
+    #[serde(
+        rename = "rateLimitTier",
+        default,
+        skip_serializing_if = "String::is_empty"
+    )]
     pub rate_limit_tier: String,
     /// Optional `scopes` array — preserved through round-trips so we don't
     /// drop information when we write back after a refresh.
@@ -328,8 +336,9 @@ fn parse(raw: &str, source: &str) -> Result<CredentialsFile> {
 }
 
 /// Merge a refreshed `claudeAiOauth` into an existing credentials document
-/// (or a fresh `{}`), preserving any unknown top-level fields the Claude CLI
-/// keeps there (e.g. `mcpOAuth`). Pure so the merge is unit-testable without
+/// (or a fresh `{}`), preserving any unknown fields the Claude CLI keeps at
+/// the top level (e.g. `mcpOAuth`) or inside `claudeAiOauth` (e.g.
+/// `refreshTokenExpiresAt`). Pure so the merge is unit-testable without
 /// touching disk or the Keychain.
 fn merge_oauth(existing: Option<&str>, new_oauth: &OauthCreds) -> Result<serde_json::Value> {
     let mut doc: serde_json::Value = existing
@@ -338,10 +347,18 @@ fn merge_oauth(existing: Option<&str>, new_oauth: &OauthCreds) -> Result<serde_j
     if !doc.is_object() {
         doc = serde_json::json!({});
     }
-    doc.as_object_mut().expect("just ensured object").insert(
-        "claudeAiOauth".into(),
-        serde_json::to_value(new_oauth).map_err(AppError::Json)?,
-    );
+    let slot = doc
+        .as_object_mut()
+        .expect("just ensured object")
+        .entry("claudeAiOauth")
+        .or_insert(serde_json::Value::Null);
+    let updated = serde_json::to_value(new_oauth).map_err(AppError::Json)?;
+    match (slot, updated) {
+        (serde_json::Value::Object(kept), serde_json::Value::Object(updated)) => {
+            kept.extend(updated);
+        }
+        (slot, updated) => *slot = updated,
+    }
     Ok(doc)
 }
 
@@ -759,6 +776,33 @@ mod tests {
     }
 
     #[test]
+    fn write_back_preserves_unknown_fields_inside_the_oauth_object() {
+        let (_dir, path) = write_creds_closed(
+            r#"{"claudeAiOauth":{
+                "accessToken":"OLD","refreshToken":"OLD","expiresAt": 0,
+                "refreshTokenExpiresAt": 1790000000000,
+                "scopes":["user:inference"]
+            }}"#,
+        );
+        let mut oauth = read_from(&path).unwrap().claude_ai_oauth;
+        oauth.access_token = "NEW".into();
+        oauth.refresh_token = "NEW_RT".into();
+        oauth.expires_at_ms = 1234;
+        write_back(&path, &oauth).unwrap();
+
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let stored = &v["claudeAiOauth"];
+        assert_eq!(stored["refreshTokenExpiresAt"], 1_790_000_000_000_i64);
+        assert_eq!(stored["scopes"][0], "user:inference");
+        assert_eq!(stored["accessToken"], "NEW");
+        assert_eq!(stored["refreshToken"], "NEW_RT");
+        assert_eq!(stored["expiresAt"], 1234);
+        assert!(stored.get("subscriptionType").is_none());
+        assert!(stored.get("rateLimitTier").is_none());
+    }
+
+    #[test]
     fn merge_oauth_handles_empty_and_non_object_input() {
         let new_oauth = OauthCreds {
             access_token: "A".into(),
@@ -802,6 +846,8 @@ mod tests {
         assert_eq!(v["someOtherField"], "keep me");
         assert_eq!(v["claudeAiOauth"]["accessToken"], "NEW");
         assert_eq!(v["claudeAiOauth"]["expiresAt"], 1234);
+        assert_eq!(v["claudeAiOauth"]["subscriptionType"], "pro");
+        assert_eq!(v["claudeAiOauth"]["rateLimitTier"], "");
     }
 
     /// #356: a target names the `CLAUDE_CONFIG_DIR` whose `sessions/` belong
